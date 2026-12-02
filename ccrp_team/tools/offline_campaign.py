@@ -52,25 +52,40 @@ class Journal:
 
 
 class NoisyAccelScenario:
-    """관측 가속도에만 백색 노이즈(σ_a)와 고정 바이어스(b_a)를 더한다. 참값 궤적은 그대로."""
+    """관측 가속도 = 참값 + 바이어스 b_a + 백색 노이즈(σ_a, IMU 50 Hz 격자).
+    filter_tau > 0 이면 1차 저역통과(EMA) 후 출력. 참값 궤적은 그대로."""
+    RATE = 50.0
 
-    def __init__(self, scenario, sigma, bias_sigma, rng):
-        self._s, self._sigma, self._rng = scenario, sigma, rng
+    def __init__(self, scenario, sigma, bias_sigma, rng, filter_tau=0.0):
+        self._s, self._sigma, self._rng, self._tau = scenario, sigma, rng, filter_tau
         self._bias = Vec3(*(rng.gauss(0, bias_sigma) for _ in range(3)))
+        self._k, self._filt = None, None
 
     def __getattr__(self, name):
         return getattr(self._s, name)
 
+    def _raw(self, t):
+        return (self._s.acceleration_at(t) + self._bias
+                + Vec3(*(self._rng.gauss(0, self._sigma) for _ in range(3))))
+
     def acceleration_at(self, time):
-        a = self._s.acceleration_at(time)
-        return a + self._bias + Vec3(*(self._rng.gauss(0, self._sigma) for _ in range(3)))
+        k_now = int(math.floor(time * self.RATE + 1e-9))
+        if self._k is None:
+            self._k, self._filt = k_now, self._raw(k_now / self.RATE)
+        dt = 1.0 / self.RATE
+        alpha = 1.0 if self._tau <= 0 else 1 - math.exp(-dt / self._tau)
+        while self._k < k_now:
+            self._k += 1
+            self._filt = self._filt + (self._raw(self._k / self.RATE) - self._filt) * alpha
+        return self._filt
 
 
 def run_case(case, seed, noise, control_period):
     scenario = from_dict(case["scenario"])
     if noise.get("accel_sigma", 0) or noise.get("accel_bias_sigma", 0):
         scenario = NoisyAccelScenario(scenario, noise.get("accel_sigma", 0),
-                                      noise.get("accel_bias_sigma", 0), random.Random(seed + 7777))
+                                      noise.get("accel_bias_sigma", 0), random.Random(seed + 7777),
+                                      noise.get("accel_filter_tau", 0))
     actual, _ = perturbed_model(scenario.dynamics, random.Random(seed + 32452843),
                                 noise.get("wind_sigma", 0), noise.get("gust_sigma", 0),
                                 noise.get("gust_period_s", 2), scenario.carrier.initial.time)
@@ -175,6 +190,7 @@ def main():
     ap.add_argument("--wind-sigma", type=float, default=0.0)
     ap.add_argument("--accel-sigma", type=float, default=0.0, help="관측 가속도 백색 노이즈 [m/s²]")
     ap.add_argument("--accel-bias-sigma", type=float, default=0.0, help="관측 가속도 바이어스 [m/s²]")
+    ap.add_argument("--accel-filter-tau", type=float, default=0.0, help="가속도 저역통과 시상수 [s]")
     ap.add_argument("--control-period", type=float, default=0.05)
     ap.add_argument("--base", help="기본 시나리오 JSON (없으면 내장 BASE)")
     ap.add_argument("--out")
@@ -185,7 +201,7 @@ def main():
     cases = make_cases(base, campaign, args.trials, args.seed)
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
-             "accel_bias_sigma": args.accel_bias_sigma}
+             "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau}
     rows = []
     for i, case in enumerate(cases):
         rows.append(run_case(case, args.seed + i, noise, args.control_period))
