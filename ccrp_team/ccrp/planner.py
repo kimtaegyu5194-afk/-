@@ -1,0 +1,87 @@
+"""Approach planning: where the carrier must be, and along which track.
+
+Release timing can only remove the along-track error. Crosswind drift (large
+for parachutes) must be removed by flying a laterally offset track. Given an
+approach heading, ground speed and release height, this module finds the
+release point whose predicted arrival is the receiver centre, then the straight
+approach line through it. The carrier's flight controller flies that line and
+the CCRP solver times the release on it.
+
+The fall displacement is computed by the same Integrator and Dynamics as the
+solver (bound to the release, so rotor wake and deployment clocks apply) and
+refined by fixed-point iteration, which handles terrain and wind fields that
+vary with horizontal position.
+"""
+from dataclasses import dataclass
+import math
+
+from .types import State, Vec3, finite, positive
+
+
+@dataclass(frozen=True)
+class ApproachPlan:
+    status: str
+    release_position: Vec3 | None
+    release_velocity: Vec3 | None
+    arrival: Vec3 | None
+    arrival_error_m: float | None
+    fall_time_s: float | None
+    track_start: Vec3 | None
+    heading_rad: float
+    iterations: int
+
+    def summary(self):
+        values = lambda v: None if v is None else v.values()
+        return {"status": self.status, "release_position": values(self.release_position),
+                "release_velocity": values(self.release_velocity), "arrival": values(self.arrival),
+                "arrival_error_m": self.arrival_error_m, "fall_time_s": self.fall_time_s,
+                "track_start": values(self.track_start), "heading_deg": math.degrees(self.heading_rad),
+                "iterations": self.iterations}
+
+
+def plan_approach(integrator, dynamics, target, terrain=None, speed=8.0, heading_rad=0.0,
+                  release_height=30.0, delta_v=Vec3(), run_in_m=60.0, release_time=0.0,
+                  tolerance_m=1e-3, max_iterations=12, vertical_speed=0.0):
+    """Release point and straight track for a level (or constant-climb) pass."""
+    finite("approach", speed, heading_rad, release_height, run_in_m, release_time, vertical_speed)
+    positive("approach speed", speed)
+    positive("run-in", run_in_m, zero=True)
+    direction = Vec3(math.cos(heading_rad), math.sin(heading_rad), 0)
+    velocity = direction * speed + Vec3(0, 0, vertical_speed)
+    point = Vec3(target.center.x, target.center.y, target.center.z + release_height)
+    flight = None
+    for iteration in range(1, max_iterations + 1):
+        carrier = State(release_time, point, velocity)
+        release = State(release_time, point, velocity + delta_v)
+        flight = integrator.integrate(release, dynamics, target.surface, terrain, carrier_state=carrier)
+        if not flight.reached:
+            return ApproachPlan(flight.status, point, velocity, None, None, None, None, heading_rad, iteration)
+        miss = (flight.end.position - target.center).horizontal()
+        if miss.norm() <= tolerance_m:
+            break
+        point = point - miss
+    else:
+        iteration = max_iterations
+    miss = (flight.end.position - target.center).horizontal().norm()
+    status = "ready" if miss <= tolerance_m else "not_converged"
+    return ApproachPlan(status, point, velocity, flight.end.position, miss, flight.duration,
+                        point - direction * run_in_m, heading_rad, iteration)
+
+
+def best_heading(integrator, dynamics, target, terrain=None, speed=8.0, release_height=30.0,
+                 delta_v=Vec3(), headings=36, **options):
+    """Into-wind approach usually minimises sensitivity; report all headings.
+
+    Returns plans sorted by fall-time-weighted crosswind sensitivity proxy:
+    the horizontal distance between the release point and the receiver.
+    Shorter throws are less sensitive to wind and timing errors.
+    """
+    if type(headings) is not int or headings < 1:
+        raise ValueError("heading count must be positive")
+    plans = []
+    for index in range(headings):
+        heading = 2 * math.pi * index / headings
+        plan = plan_approach(integrator, dynamics, target, terrain, speed, heading, release_height, delta_v, **options)
+        if plan.status == "ready":
+            plans.append(plan)
+    return sorted(plans, key=lambda p: (p.release_position - target.center).horizontal().norm())
