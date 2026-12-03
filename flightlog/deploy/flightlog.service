@@ -1,0 +1,18 @@
+[Unit]
+Description=Flight log service (PX4 ULog upload, storage and summary)
+After=network.target
+
+[Service]
+User=flightlog
+Group=flightlog
+WorkingDirectory=/opt/flightlog
+EnvironmentFile=/etc/flightlog/flightlog.env
+ExecStart=/opt/flightlog/.venv/bin/uvicorn flightlog.app:create_app --factory --host 127.0.0.1 --port 8090
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
