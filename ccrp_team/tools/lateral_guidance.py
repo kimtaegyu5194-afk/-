@@ -175,7 +175,9 @@ class GuidedSetpointPredictor:
 
     def _lateral_error(self, state, horizon, u):
         options = {} if self.window is None else {"release_window": self.window}
-        sol = self.solver.solve(state.time, self._carrier(state, horizon, u), self.dynamics, self.target,
+        # 센서 바람 모드: 컨트롤러가 매 주기 갱신하는 추정 바람을 그대로 쓴다
+        dynamics = self.dynamics_source.dynamics if getattr(self, "dynamics_source", None) else self.dynamics
+        sol = self.solver.solve(state.time, self._carrier(state, horizon, u), dynamics, self.target,
                                 self.terrain, self.delta_v, **options)
         if sol.release is None or sol.across_error is None or sol.status not in ("ready", "cross_track",
                                                                                   "arrival_error"):

@@ -198,8 +198,27 @@ def apply_tracking_error(case, rng, rate_error_rel, onset_lag):
     return raw
 
 
+def _disable_logging_arrival_policy():
+    import ccrp.ideal_release as ideal_release
+    ideal_release.arrival_policy = lambda *a, **k: None
+
+
+def make_wind_sensor(mode, seed, actual):
+    """팀 센서 기반 바람 추정 (mode='team') 또는 개선안 (mode='improved': 첫 측정 초기화 + 선회 보정 + τ 2 s)."""
+    from wind_study import InitWindEstimator, BiasCorrectedRig, calibrate_bias
+    from ccrp.wind_sensing import SensorConfig, SensorRig, WindEstimator
+    sensor_seed = seed + 49979687
+    if mode == "team":
+        cfg = SensorConfig()
+        return SensorRig(cfg, sensor_seed), WindEstimator(cfg)
+    cfg = SensorConfig(filter_tau_s=2.0)
+    b_hat, _ = calibrate_bias(cfg, sensor_seed, actual.wind)
+    return BiasCorrectedRig(cfg, sensor_seed, b_hat), InitWindEstimator(cfg)
+
+
 def run_case(case, seed, noise, control_period, predictor="measured", correction_tau=0.0,
-             rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7, guidance_options=None, fall_gate=None):
+             rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7, guidance_options=None, fall_gate=None,
+             wind_sensor=None):
     command = case["scenario"]["carrier"]["motion"]          # 명령 = 캠페인이 계획한 기동
     t0 = case["scenario"]["carrier"].get("time", 0.0)
     guided = predictor.startswith("guided")
@@ -229,6 +248,10 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
                                 noise.get("wind_sigma", 0), noise.get("gust_sigma", 0),
                                 noise.get("gust_period_s", 2), scenario.carrier.initial.time)
     estimated = initial_wind_model(scenario.raw, scenario.dynamics)
+    rig = estimator = None
+    if wind_sensor:
+        _disable_logging_arrival_policy()
+        rig, estimator = make_wind_sensor(wind_sensor, seed, actual)
     context = {"now": scenario.carrier.initial.time, "release_due": None, "done": False}
 
     def actuate(reservation):
@@ -258,15 +281,25 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
     controller = Controller(scenario.solver, executor, estimated, scenario.target, scenario.terrain,
                             scenario.delta_v, scenario.controller_config,
                             carrier_factory=factory,
-                            arrival_policy=arrival_policy(scenario.raw, noise, seed),
+                            # 팀 기본값 enforce=False 라 기록용(25회 몬테카를로/주기)이므로 센서 모드에서는 끔
+                            arrival_policy=None if wind_sensor else arrival_policy(scenario.raw, noise, seed),
                             clock=lambda: context["now"],
                             release_window=scenario.raw.get("lab_release_window"))
+    if guided:
+        factory.dynamics_source = controller
     manifest = {"noise": {"position_sigma": noise.get("position_sigma", 0),
                           "velocity_sigma": noise.get("velocity_sigma", 0)},
                 "control_period": control_period, "seed": seed}
     plan_exact_events(scenario, actual, manifest, random.Random(seed), context, controller, executor,
-                      Journal(), [], [], [])
+                      Journal(), [], [], [], wind_sensor=rig, wind_estimator=estimator)
     row = {"profile": case["profile"], "conditions": case["conditions"]}
+    if estimator is not None and context.get("planned") is not None:
+        t_r, t_f = context["planned"].time, context["solution"]["t_fall"]
+        w_fall = Vec3()
+        for k in range(40):
+            w_fall = w_fall + actual.wind(t_r + t_f * (k + 0.5) / 40, context["planned"].position) * (1 / 40)
+        w_hat = controller.dynamics.wind(t_r, context["planned"].position)
+        row["wind_error_fall"] = (w_hat - w_fall).values()
     if guided:
         last = factory.log[-1] if factory.log else {}
         row["guidance"] = {"u_final": factory.u, "frozen": factory.frozen, "updates": len(factory.u_hist) - 1,
@@ -369,19 +402,29 @@ def main():
     ap.add_argument("--fall-gate", type=float, default=None, help="안전 게이트 t_f,max [s]")
     ap.add_argument("--plan-fall-max", type=float, default=None,
                     help="임무 계획: 공칭 t_f 가 이 값 이하가 되도록 초기 고도를 낮춤 [s]")
+    ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
+    ap.add_argument("--gust-sigma", type=float, default=0.0, help="돌풍 크기 [m/s]")
+    ap.add_argument("--gust-period", type=float, default=2.0)
+    ap.add_argument("--wind-sensor", choices=("off", "team", "improved"), default="off",
+                    help="센서 기반 바람 추정 (off: 참 평균바람 + --wind-sigma 편향)")
     ap.add_argument("--control-period", type=float, default=0.05)
     ap.add_argument("--base", help="기본 시나리오 JSON (없으면 내장 BASE)")
     ap.add_argument("--out")
     args = ap.parse_args()
 
     base = json.loads(Path(args.base).read_text()) if args.base else copy.deepcopy(BASE)
+    if args.wind_mean:
+        base["wind"] = [args.wind_mean[0], args.wind_mean[1], 0.0]
+    if args.wind_sensor != "off":
+        base["wind_input_mode"] = "sensor"
     campaign = {"profiles": args.profiles, "prediction_kind": args.prediction_kind}
     cases = make_cases(base, campaign, args.trials, args.seed)
     if args.plan_fall_max:
         cases = plan_fall_time(base, campaign, cases, args.trials, args.seed, args.plan_fall_max)
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
-             "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau}
+             "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau,
+             "gust_sigma": args.gust_sigma, "gust_period_s": args.gust_period}
     rows = []
     for i, case in enumerate(cases):
         rows.append(run_case(case, args.seed + i, noise, args.control_period, args.predictor,
@@ -389,7 +432,8 @@ def main():
                              {"deadband": args.guidance_deadband,
                               "deadband_straight": args.guidance_deadband_straight,
                               "t_freeze": args.guidance_freeze,
-                              "correction_mode": args.correction_mode}, args.fall_gate))
+                              "correction_mode": args.correction_mode}, args.fall_gate,
+                             None if args.wind_sensor == "off" else args.wind_sensor))
         print(f"\r{i+1}/{len(cases)}", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
     table = summarize(rows)
