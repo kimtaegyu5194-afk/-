@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import BinaryIO, Protocol
 
 import boto3
+from botocore.exceptions import ClientError
 
 from .config import Settings
 
@@ -17,6 +18,9 @@ class Storage(Protocol):
 
     def open(self, key: str) -> BinaryIO:
         """`key` 의 내용을 읽는 스트림을 돌려준다. 없으면 `FileNotFoundError`. 닫는 것은 호출한 쪽의 몫."""
+
+    def exists(self, key: str) -> bool:
+        """`key` 가 저장되어 있는지."""
 
     def delete(self, key: str) -> None:
         """`key` 를 지운다. 없어도 오류가 아니다."""
@@ -50,6 +54,9 @@ class LocalStorage:
     def open(self, key: str) -> BinaryIO:
         return open(self._path(key), "rb")
 
+    def exists(self, key: str) -> bool:
+        return self._path(key).is_file()
+
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)
 
@@ -69,6 +76,15 @@ class S3Storage:
             return self._client.get_object(Bucket=self._bucket, Key=key)["Body"]
         except self._client.exceptions.NoSuchKey as error:
             raise FileNotFoundError(key) from error
+
+    def exists(self, key: str) -> bool:
+        try:
+            self._client.head_object(Bucket=self._bucket, Key=key)
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "404":
+                return False
+            raise
+        return True
 
     def delete(self, key: str) -> None:
         self._client.delete_object(Bucket=self._bucket, Key=key)

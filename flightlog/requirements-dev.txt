@@ -1,5 +1,5 @@
 # 테스트용 의존성.
 -r requirements.txt
-pytest>=8
-httpx2>=2
-moto>=5
+pytest>=8,<10
+httpx2>=2,<3
+moto>=5,<6

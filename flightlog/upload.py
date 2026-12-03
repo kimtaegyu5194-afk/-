@@ -6,6 +6,7 @@
 
 import hashlib
 import tempfile
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -13,7 +14,6 @@ from typing import BinaryIO
 from fastapi import HTTPException, Request
 from python_multipart.exceptions import FormParserError
 from python_multipart.multipart import MultipartParser, parse_options_header
-from starlette.concurrency import run_in_threadpool
 
 FILE_FIELD = "file"
 TEXT_FIELDS = ("pilot", "project", "purpose", "note")
@@ -21,6 +21,10 @@ MAX_TEXT_FIELD_BYTES = 16 * 1024
 MAX_FILENAME_CHARS = 255
 # 본문에서 파일이 아닌 것(경계선, 헤더, 글자 필드)에 허용하는 크기.
 FORM_OVERHEAD_BYTES = 1024 * 1024
+# 부분 하나에 붙는 헤더의 개수와 한 줄의 길이. 필요한 것은 Content-Disposition 과 Content-Type 둘이고,
+# 가장 긴 것은 255자 파일명을 퍼센트 인코딩한 Content-Disposition (2.3 KB 남짓)이다.
+MAX_PART_HEADERS = 8
+MAX_PART_HEADER_BYTES = 4096
 
 
 @dataclass
@@ -107,8 +111,13 @@ class _FormReceiver:
         self.finished = True
 
 
-async def receive_upload(request: Request, max_file_bytes: int) -> ReceivedUpload:
-    """요청 본문을 받아 임시 파일로 만든다. 잘못된 요청은 `HTTPException` (400, 413)."""
+async def receive_upload(
+    request: Request, max_file_bytes: int, run_blocking: Callable[..., Awaitable]
+) -> ReceivedUpload:
+    """요청 본문을 받아 임시 파일로 만든다. 잘못된 요청은 `HTTPException` (400, 413).
+
+    파일에 쓰는 일은 `run_blocking(함수, 인자)` 로 넘겨서 이벤트 루프를 붙잡지 않는다.
+    """
     content_type, params = parse_options_header(request.headers.get("content-type"))
     boundary = params.get(b"boundary")
     if content_type != b"multipart/form-data" or not boundary:
@@ -125,14 +134,19 @@ async def receive_upload(request: Request, max_file_bytes: int) -> ReceivedUploa
     try:
         with temp:
             receiver = _FormReceiver(temp, max_file_bytes)
-            parser = MultipartParser(boundary, receiver.callbacks())
+            parser = MultipartParser(
+                boundary,
+                receiver.callbacks(),
+                max_header_count=MAX_PART_HEADERS,
+                max_header_size=MAX_PART_HEADER_BYTES,
+            )
             received = 0
             async for chunk in request.stream():
                 received += len(chunk)
                 if received > max_body_bytes:
                     raise too_large
                 try:
-                    await run_in_threadpool(parser.write, chunk)
+                    await run_blocking(parser.write, chunk)
                 except FormParserError as error:
                     raise HTTPException(400, f"multipart 본문을 해석할 수 없다: {error}") from error
         if not receiver.finished:

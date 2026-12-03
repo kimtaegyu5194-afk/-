@@ -198,6 +198,7 @@ def _extract_into(path: str, sender, time_limit: float, memory_limit: int) -> No
     # 제한을 넘으면 부른 쪽이 죽인다. 부른 쪽이 먼저 죽어서 그러지 못할 때에도 혼자 남아 계속
     # 돌지 않게, 조금 뒤에 스스로 끝나도록 알람을 걸어 둔다 (SIGALRM의 기본 동작은 종료).
     signal.alarm(math.ceil(time_limit) + _ORPHAN_GRACE_SECONDS)
+    unconfined = resource.getrlimit(resource.RLIMIT_AS)
     _confine(memory_limit)
     trace = None
     try:
@@ -216,6 +217,8 @@ def _extract_into(path: str, sender, time_limit: float, memory_limit: int) -> No
             trace = traceback.format_exc()
         except MemoryError:
             pass
+    # 메모리 상한에 걸려서 온 경우에도 결과는 보낼 수 있게 상한을 푼다. 로그 해석은 이미 끝났다.
+    resource.setrlimit(resource.RLIMIT_AS, unconfined)
     if trace:
         print(trace, file=sys.stderr)
     _send(sender, result)
@@ -231,7 +234,10 @@ def _confine(memory_limit: int) -> None:
         del os.environ[name]
     pages = int(Path("/proc/self/statm").read_text().split()[0])
     limit = pages * resource.getpagesize() + memory_limit
-    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    _, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if hard != resource.RLIM_INFINITY:
+        limit = min(limit, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
 
 
 def _send(sender, message: dict) -> None:

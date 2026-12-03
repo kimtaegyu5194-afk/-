@@ -26,4 +26,6 @@ class FlightLog(Base):
     purpose: Mapped[str | None] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(Text)
     truncated: Mapped[bool] = mapped_column(Boolean)
+    # 요약 추출이 어떻게 끝났는지: ok, timeout, failed (`summary.Extraction`).
+    summary_status: Mapped[str] = mapped_column(String(8))
     summary: Mapped[dict] = mapped_column(JSON)

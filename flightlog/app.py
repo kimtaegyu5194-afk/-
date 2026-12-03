@@ -7,8 +7,11 @@
 로그인·권한 확인은 여기에 없다 (2단계 범위).
 """
 
-import re
+import asyncio
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
@@ -16,19 +19,18 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
-from starlette.concurrency import run_in_threadpool
 
 from .config import Settings
 from .db import Base, FlightLog
 from .storage import build_storage
-from .summary import NotULogError, summarize
+from .summary import NotULogError, summarize, stop_workers
 from .upload import ReceivedUpload, receive_upload
 
 DOWNLOAD_CHUNK_BYTES = 1024 * 1024
 UNKNOWN_VEHICLE = "unknown"
-
-# 경로에 그대로 써도 되는 기체 UUID. 로그 안의 값이라 믿을 수 없으므로 이 꼴이 아니면 쓰지 않는다.
-_SAFE_VEHICLE_UUID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# 동시 업로드 한도에 걸린 요청에게 알려 주는 다시 시도할 때까지의 시간(초).
+# 업로드 하나는 대개 몇 초 안에 끝난다 (300 MB 로그가 4초 남짓).
+RETRY_AFTER_SECONDS = 5
 
 
 def utcnow() -> datetime:
@@ -38,10 +40,10 @@ def utcnow() -> datetime:
 def storage_key(log_id: str, vehicle_uuid: str | None, uploaded_at: datetime) -> str:
     """`ulog/{YYYY}/{MM}/{vehicle_uuid}/{log_id}.ulg`. 연·월은 업로드 시각(UTC) 기준.
 
-    기체 UUID가 없거나 경로에 쓰기에 안전하지 않으면 그 자리에 `unknown` 을 쓴다.
-    업로드 파일명은 쓰지 않는다.
+    기체 UUID를 모르면 그 자리에 `unknown` 을 쓴다. 요약의 기체 UUID는 경로에 써도 되는 꼴일 때만
+    채워진다 (`summary.SAFE_VEHICLE_UUID`). 업로드 파일명은 쓰지 않는다.
     """
-    vehicle = vehicle_uuid if vehicle_uuid and _SAFE_VEHICLE_UUID.fullmatch(vehicle_uuid) else UNKNOWN_VEHICLE
+    vehicle = vehicle_uuid or UNKNOWN_VEHICLE
     return f"ulog/{uploaded_at:%Y}/{uploaded_at:%m}/{vehicle}/{log_id}.ulg"
 
 
@@ -49,7 +51,11 @@ def find_by_sha256(session: Session, sha256: str) -> FlightLog | None:
     return session.scalar(select(FlightLog).where(FlightLog.sha256 == sha256))
 
 
-def to_json(log: FlightLog) -> dict:
+def to_json(log: FlightLog, with_messages: bool = True) -> dict:
+    """응답에 싣는 비행기록. 목록에서는 길어질 수 있는 `summary.messages` 를 뺀다 (건수는 남는다)."""
+    summary = log.summary
+    if not with_messages:
+        summary = {key: value for key, value in summary.items() if key != "messages"}
     return {
         "log_id": log.id,
         "sha256": log.sha256,
@@ -62,7 +68,8 @@ def to_json(log: FlightLog) -> dict:
         "purpose": log.purpose,
         "note": log.note,
         "truncated": log.truncated,
-        "summary": log.summary,
+        "summary_status": log.summary_status,
+        "summary": summary,
     }
 
 
@@ -79,7 +86,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     Base.metadata.create_all(engine)
     open_session = sessionmaker(engine, expire_on_commit=False)
     storage = build_storage(settings)
-    app = FastAPI(title="flightlog")
+
+    # 업로드는 요약 추출이 끝나기를 (길면 시간 제한까지) 기다린다. 그동안 목록·상세·내려받기가
+    # 쓰는 스레드를 차지하지 않게 업로드 전용 스레드를 둔다. 업로드 하나가 스레드 하나를 쓴다.
+    upload_slots = threading.BoundedSemaphore(settings.max_concurrent_uploads)
+    upload_threads = ThreadPoolExecutor(settings.max_concurrent_uploads, thread_name_prefix="flightlog-upload")
+    summary_slots = threading.BoundedSemaphore(settings.max_summary_workers)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        upload_threads.shutdown(wait=False)
+        stop_workers()
+
+    # API 문서 화면과 OpenAPI 스키마는 내지 않는다. 로그인 없이 열려 있는 서비스다.
+    app = FastAPI(title="flightlog", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    def run_in_upload_thread(function, *args):
+        return asyncio.get_running_loop().run_in_executor(upload_threads, function, *args)
+
+    def extract(upload: ReceivedUpload):
+        try:
+            with summary_slots:
+                return summarize(upload.path)
+        except NotULogError as error:
+            raise HTTPException(400, f"ULog 파일이 아니다: {error}") from error
 
     def register(upload: ReceivedUpload) -> tuple[dict, bool]:
         """받은 파일을 등록한다. `(비행기록, 새로 저장했는지)` 를 돌려준다."""
@@ -88,13 +119,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with open_session() as session:
             existing = find_by_sha256(session, upload.sha256)
         if existing is not None:
-            return to_json(existing), False
+            return to_json(repair(existing, upload)), False
 
-        try:
-            summary, truncated = summarize(upload.path)
-        except NotULogError as error:
-            raise HTTPException(400, f"ULog 파일이 아니다: {error}") from error
-
+        extraction = extract(upload)
+        summary, truncated = extraction
         log_id = uuid.uuid4().hex
         now = utcnow()
         log = FlightLog(
@@ -106,6 +134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             uploaded_at=_naive_utc(now),
             vehicle_uuid=summary["vehicle_uuid"],
             truncated=truncated,
+            summary_status=extraction.status,
             summary=summary,
             **upload.fields,
         )
@@ -114,16 +143,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             with open_session() as session:
                 session.add(log)
                 session.commit()
-        except BaseException as error:
+        except IntegrityError:
+            # 같은 파일이 동시에 올라와 다른 요청이 먼저 등록했다. 이 요청의 행은 들어가지 않았다.
             storage.delete(log.storage_key)
-            if isinstance(error, IntegrityError):
-                # 같은 파일이 동시에 올라와 다른 요청이 먼저 등록했다.
-                with open_session() as session:
-                    existing = find_by_sha256(session, upload.sha256)
-                if existing is not None:
-                    return to_json(existing), False
+            with open_session() as session:
+                existing = find_by_sha256(session, upload.sha256)
+            if existing is None:
+                raise
+            return to_json(existing), False
+        except Exception:
+            # 오류가 났어도 행은 들어갔을 수 있다 (커밋 응답을 받다가 연결이 끊긴 경우 등).
+            # 행이 없는 것을 확인했을 때만 원본을 지운다. 확인하지 못하면 원본을 남긴다.
+            with open_session() as session:
+                registered = session.get(FlightLog, log_id) is not None
+            if not registered:
+                storage.delete(log.storage_key)
             raise
         return to_json(log), True
+
+    def repair(log: FlightLog, upload: ReceivedUpload) -> FlightLog:
+        """이미 등록된 파일이 다시 올라왔을 때, 기존 기록에 빠진 것을 올라온 파일로 채운다.
+
+        저장소에 원본이 없으면 다시 저장하고, 요약 추출이 끝까지 가지 못했던 기록이면 다시 뽑는다.
+        원본의 저장 경로는 옮기지 않는다 (기체 UUID를 이제 알게 되어도 `unknown` 아래에 남는다).
+        """
+        if not storage.exists(log.storage_key):
+            storage.save(log.storage_key, upload.path)
+        if log.summary_status == "ok":
+            return log
+        extraction = extract(upload)
+        summary, truncated = extraction
+        with open_session() as session:
+            log = session.get(FlightLog, log.id)
+            log.summary = summary
+            log.truncated = truncated
+            log.summary_status = extraction.status
+            log.vehicle_uuid = summary["vehicle_uuid"]
+            session.commit()
+        return log
+
+    def register_and_clean_up(upload: ReceivedUpload) -> tuple[dict, bool]:
+        # 정리를 이 스레드에서 한다. 기다리던 요청이 취소되어도 이 함수는 끝까지 돌기 때문이다.
+        try:
+            return register(upload)
+        finally:
+            upload.path.unlink(missing_ok=True)
+            upload_slots.release()
 
     def get_or_404(log_id: str) -> FlightLog:
         with open_session() as session:
@@ -134,12 +199,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/logs")
     async def upload_log(request: Request, response: Response) -> dict:
-        """multipart 업로드. 새로 저장하면 201, 이미 있는 파일(SHA-256 동일)이면 200과 기존 기록."""
-        upload = await receive_upload(request, settings.max_upload_bytes)
+        """multipart 업로드. 새로 저장하면 201, 이미 있는 파일(SHA-256 동일)이면 200과 기존 기록.
+
+        동시에 받는 업로드 수를 넘으면 본문을 받지 않고 503.
+        """
+        if not upload_slots.acquire(blocking=False):
+            raise HTTPException(
+                503, "업로드가 몰려 있다. 잠시 뒤에 다시 올려라", headers={"Retry-After": str(RETRY_AFTER_SECONDS)}
+            )
         try:
-            log, created = await run_in_threadpool(register, upload)
-        finally:
-            upload.path.unlink(missing_ok=True)
+            upload = await receive_upload(request, settings.max_upload_bytes, run_in_upload_thread)
+        except BaseException:
+            upload_slots.release()
+            raise
+        log, created = await run_in_upload_thread(register_and_clean_up, upload)
         response.status_code = 201 if created else 200
         return log
 
@@ -176,7 +249,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 .offset((page - 1) * page_size)
             ).all()
         return {
-            "items": [to_json(log) for log in logs],
+            "items": [to_json(log, with_messages=False) for log in logs],
             "total": total,
             "page": page,
             "page_size": page_size,
@@ -191,7 +264,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/logs/{log_id}/file")
     def download_log(log_id: str = log_id_param) -> StreamingResponse:
         log = get_or_404(log_id)
-        stream = storage.open(log.storage_key)
+        try:
+            stream = storage.open(log.storage_key)
+        except FileNotFoundError:
+            raise HTTPException(404, "원본 파일이 저장소에 없다") from None
 
         def chunks():
             try:
