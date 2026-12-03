@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Union
 
@@ -55,8 +56,8 @@ class Out:
     """출력 명령.
 
     OUT/SET/RST : 비트 디바이스
-    TON         : 타이머 코일, k = 설정값 [x100 ms]
-    CTU         : 카운터 코일, k = 설정값
+    TON         : 온 딜레이 타이머, k = 설정값 [x100 ms]
+    CTU         : 업 카운터, k = 설정값 (리셋은 RST)
     MOV         : k(정수 상수 또는 D 디바이스 심볼) -> sym(D 디바이스)
     """
 
@@ -65,30 +66,28 @@ class Out:
     k: Union[int, str, None] = None
 
 
+# XBC-H 타입 본체: 입력 P0000~P0001 워드, 출력 P0002~P0003 워드 (증설은 P0004~)
+OUTPUT_FIRST_WORD = 2
+_ADDR = re.compile(r"^(P\d{4}[0-9A-F]|M\d{4}[0-9A-F]|T\d{4}|C\d{4}|D\d{5})$")
+
+
 @dataclass(frozen=True)
 class Device:
     sym: str
-    addr: str  # MELSEC-FX 주소 (X/Y는 8진)
+    addr: str  # LS XGB 주소. 비트: 워드 4자리(10진) + 비트 1자리(16진), 예 P0001A
     comment: str
 
     @property
     def kind(self) -> str:
+        """I 입력, Q 출력, M 내부 릴레이, T 타이머, C 카운터, D 데이터."""
+        if self.addr[0] == "P":
+            return "I" if int(self.addr[1:5]) < OUTPUT_FIRST_WORD else "Q"
         return self.addr[0]
 
     @property
-    def ls_addr(self) -> str:
-        """LS XGB(XBC) 기준 주소. 입력 P0000~, 출력 P0002~ 로 가정."""
-        k, n = self.kind, self.addr[1:]
-        if k in "XY":
-            i = int(n, 8)
-            word = i // 16 + (2 if k == "Y" else 0)
-            return f"P{word:04d}{i % 16:X}"
-        i = int(n)
-        if k == "M":
-            return f"M{i // 16:04d}{i % 16:X}"
-        if k in "TC":
-            return f"{k}{i:04d}"
-        return f"D{i:05d}"
+    def short(self) -> str:
+        """단자대 표기 (P00013 -> P13). P 이외는 그대로."""
+        return "P" + self.addr[4:] if self.addr[0] == "P" else self.addr
 
 
 @dataclass
@@ -114,6 +113,11 @@ class Program:
     def validate(self) -> None:
         """미정의 심볼, 주소 중복, 이중 코일을 검사한다."""
         addrs = [d.addr for d in self.devices.values()]
+        for a in addrs:
+            assert _ADDR.match(a), f"주소 형식 오류: {a}"
+        assert all(int(d.addr[1:5]) < 2 * OUTPUT_FIRST_WORD for d in self.devices.values()
+                   if d.addr[0] == "P"), "본체 I/O 범위(P0000~P0003)를 벗어남"
+        assert all(int(d.addr[1:]) <= 191 for d in self.of_kind("T")), "100 ms 타이머 영역(T0000~T0191) 밖"
         dup = {a for a in addrs if addrs.count(a) > 1}
         assert not dup, f"주소 중복: {dup}"
 
@@ -128,11 +132,11 @@ class Program:
         for r in self.rungs:
             for c in walk(r.expr):
                 assert c.sym in self.devices, f"미정의 접점: {c.sym}"
-                assert self.dev(c.sym).kind in "XYMTC", f"비트가 아닌 접점: {c.sym}"
+                assert self.dev(c.sym).kind in "IQMTC", f"비트가 아닌 접점: {c.sym}"
             for o in r.outs:
                 assert o.sym in self.devices, f"미정의 출력: {o.sym}"
                 k = self.dev(o.sym).kind
-                assert k != "X", f"입력에 출력 명령: {o.sym}"
+                assert k != "I", f"입력에 출력 명령: {o.sym}"
                 assert (o.op == "TON") == (k == "T" and o.op != "RST"), o
                 assert (o.op == "CTU") == (k == "C" and o.op != "RST"), o
                 assert (o.op == "MOV") == (k == "D"), o

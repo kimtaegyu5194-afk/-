@@ -246,15 +246,31 @@ class Export(unittest.TestCase):
 
     def test_no_double_coil_and_exports_render(self):
         self.p.validate()
-        for text in (export.il(self.p), export.il(self.p, "ls"), export.ascii_ladder(self.p),
-                     export.io_map_md(self.p)):
+        for text in (export.il(self.p), export.ascii_ladder(self.p), export.io_map_md(self.p),
+                     export.variables_csv(self.p)):
             self.assertGreater(len(text), 1000)
-        ls = export.il(self.p, "ls")
-        self.assertIn("LOAD NOT", ls)
-        self.assertNotIn(" X", ls.split("=====")[2])
-        self.assertEqual(self.p.dev("PL_NG").ls_addr, "P0002B")
-        self.assertEqual(self.p.dev("PB_MAN_TRANS_BWD").ls_addr, "P00014")
-        self.assertEqual(self.p.dev("S9").ls_addr, "M00012")
+
+    def test_ls_xgb_addressing_and_mnemonics(self):
+        p = self.p
+        # XBC-H 64점 본체: 입력은 P0000~P0001 워드, 출력은 P0002~P0003 워드
+        self.assertEqual(len(p.of_kind("I")), 21)
+        self.assertEqual(len(p.of_kind("Q")), 12)
+        self.assertTrue(all(d.addr[:4] in ("P000", ) and d.addr[4] in "01" for d in p.of_kind("I")))
+        self.assertTrue(all(d.addr[4] in "23" for d in p.of_kind("Q")))
+        self.assertEqual(p.dev("VIS_NG").addr, "P0001A")
+        self.assertEqual(p.dev("VIS_NG").short, "P1A")
+        for n in range(1, 10):  # 스텝 릴레이의 비트 번호 = 스텝 번호
+            self.assertEqual(p.dev(f"S{n}").addr, f"M0001{n}")
+        text = " ".join(export.il(p).split())
+        for token in ("LOAD NOT P00004", "LOADP P00002", "AND LOAD", "OR LOAD", "TON T0011 50",
+                      "CTU C0000 9999", "MOV D00000 D00001", "RST C0000", "END"):
+            self.assertIn(token, text)
+        code = [l for l in export.il(p).splitlines() if l and not l.startswith(";")]
+        self.assertFalse([l for l in code if " K" in l.split(";")[0] or "LDI" in l or "ANB" in l])
+        ladder = export.ascii_ladder(p)
+        self.assertIn("-|P|-", ladder)
+        self.assertIn("[TON T0013 50]", ladder)
+        self.assertIn("-(S)- M00012", ladder)
 
 
 if __name__ == "__main__":

@@ -1,38 +1,36 @@
-"""래더 프로그램을 문서/타 도구용 형식으로 내보낸다.
+"""래더 프로그램을 문서/타 도구용 형식으로 내보낸다 (LS XGB, XG5000 표기).
 
-- ascii_ladder : 텍스트 래더 다이어그램
-- il           : 니모닉 리스트 (MELSEC-FX / LS XGB)
-- io_map_md    : I/O 및 내부 디바이스 표
-- to_json      : 웹 시뮬레이터가 읽는 프로그램 데이터
+- ascii_ladder  : 텍스트 래더 다이어그램
+- il            : XGK/XGB 니모닉 리스트 (LOAD / AND LOAD / TON ...)
+- io_map_md     : 디바이스 할당표
+- variables_csv : XG5000 변수/설명 입력용 목록
+- to_json       : 웹 시뮬레이터가 읽는 프로그램 데이터
 """
 from __future__ import annotations
+
+import csv
+import io
 
 from . import program as _prog
 from .ladder import And, Contact, Or, Program
 from .plant import FAULTS
 
+PLC_MODEL = "LS XGB XBC-H 64점 본체 (XBC-DR64H / XBC-DN64H): 입력 P00000~P0001F, 출력 P00020~P0003F"
+
 # ---------------------------------------------------------------- 니모닉
 MNEMONIC = {
-    "melsec": {
-        ("LD", "NO"): "LD", ("LD", "NC"): "LDI", ("LD", "RE"): "LDP",
-        ("AND", "NO"): "AND", ("AND", "NC"): "ANI", ("AND", "RE"): "ANDP",
-        ("OR", "NO"): "OR", ("OR", "NC"): "ORI", ("OR", "RE"): "ORP",
-        "ANB": "ANB", "ORB": "ORB",
-    },
-    "ls": {
-        ("LD", "NO"): "LOAD", ("LD", "NC"): "LOAD NOT", ("LD", "RE"): "LOADP",
-        ("AND", "NO"): "AND", ("AND", "NC"): "AND NOT", ("AND", "RE"): "ANDP",
-        ("OR", "NO"): "OR", ("OR", "NC"): "OR NOT", ("OR", "RE"): "ORP",
-        "ANB": "AND LOAD", "ORB": "OR LOAD",
-    },
+    ("LD", "NO"): "LOAD", ("LD", "NC"): "LOAD NOT", ("LD", "RE"): "LOADP",
+    ("AND", "NO"): "AND", ("AND", "NC"): "AND NOT", ("AND", "RE"): "ANDP",
+    ("OR", "NO"): "OR", ("OR", "NC"): "OR NOT", ("OR", "RE"): "ORP",
+    "ANB": "AND LOAD", "ORB": "OR LOAD",
 }
 
 
 def il_ops(e) -> list:
     """접점 트리를 스택 머신 명령 [(종류, 모드, 심볼)] 으로 푼다.
 
-    블록은 항상 LD 로 시작한다. 직렬 묶음 뒤의 단일 접점은 AND, 병렬 묶음의
-    단일 접점은 OR, 블록끼리의 결합은 ANB/ORB 를 쓴다.
+    블록은 항상 LOAD 로 시작한다. 직렬 묶음 뒤의 단일 접점은 AND, 병렬 묶음의
+    단일 접점은 OR, 블록끼리의 결합은 AND LOAD / OR LOAD 를 쓴다.
     """
     if isinstance(e, Contact):
         return [("LD", e.mode, e.sym)]
@@ -46,49 +44,47 @@ def il_ops(e) -> list:
     return ops
 
 
-def il(p: Program, dialect: str = "melsec") -> str:
-    m = MNEMONIC[dialect]
-    ls = dialect == "ls"
-    addr = lambda s: p.dev(s).ls_addr if ls else p.dev(s).addr
-    const = lambda k: str(k) if ls else f"K{k}"
-    head = ("LS XGB (XG5000) 니모닉. 입력 P0000~, 출력 P0002~ 배정 가정. T0000~T0499 = 100 ms 타이머."
-            if ls else
-            "MELSEC-FX (GX Works2) 니모닉. X/Y 는 8진 번호. T0~T199 = 100 ms 타이머.")
-    out = [f"; {p.name}", f"; {head}", ""]
-    step, sec = 0, None
+def out_operands(p: Program, o) -> tuple:
+    """출력 명령 -> (명령어, 오퍼랜드). 예: ("TON", "T0011 50"), ("MOV", "30 D00001")."""
+    a = p.dev(o.sym).addr
+    if o.op in ("OUT", "SET", "RST"):
+        return o.op, a
+    if o.op in ("TON", "CTU"):
+        return o.op, f"{a} {o.k}"
+    src = p.dev(o.k).addr if isinstance(o.k, str) else str(o.k)
+    return "MOV", f"{src} {a}"
+
+
+def il(p: Program) -> str:
+    out = [f"; {p.name}", f"; {PLC_MODEL}",
+           "; XGK/XGB 니모닉. 타이머는 100 ms 영역(기본 파라미터 T0000~T0191) 기준: 설정값 5 = 0.5 s",
+           "; 왼쪽 숫자는 줄 번호 (XG5000 의 스텝 번호와 다름)", ""]
+    line, sec = 0, None
     for n, r in enumerate(p.rungs, 1):
         if r.section != sec:
             sec = r.section
             out += [f"; ===== {sec} =====", ""]
         out.append(f"; N{n:02d} {r.comment}")
-        lines = []
+        rows = []
         for kind, mode, sym in il_ops(r.expr):
-            if sym is None:
-                lines.append((m[kind], "", ""))
-            else:
-                lines.append((m[(kind, mode)], addr(sym), sym))
+            rows.append((MNEMONIC[kind], "", "") if sym is None
+                        else (MNEMONIC[(kind, mode)], p.dev(sym).addr, sym))
         for o in r.outs:
-            a = addr(o.sym)
-            if o.op in ("OUT", "SET", "RST"):
-                lines.append((o.op, a, o.sym))
-            elif o.op == "TON":
-                lines.append(("TON", f"{a} {o.k}", f"{o.sym} {o.k / 10:g} s") if ls
-                             else ("OUT", f"{a} K{o.k}", f"{o.sym} {o.k / 10:g} s"))
-            elif o.op == "CTU":
-                lines.append(("CTU" if ls else "OUT", f"{a} {const(o.k)}", o.sym))
-            elif o.op == "MOV":
-                src = addr(o.k) if isinstance(o.k, str) else const(o.k)
-                lines.append(("MOV", f"{src} {a}", f"{o.k} -> {o.sym}"))
-        for op, operand, cmt in lines:
-            out.append(f"{step:4d}  {op:<9s}{operand:<14s}" + (f"; {cmt}" if cmt else ""))
-            step += 1
+            op, operand = out_operands(p, o)
+            note = o.sym + (f" {o.k / 10:g} s" if o.op == "TON" else "")
+            if o.op == "MOV":
+                note = f"{o.k} -> {o.sym}"
+            rows.append((op, operand, note))
+        for op, operand, note in rows:
+            out.append(f"{line:4d}  {op:<10s}{operand:<16s}" + (f"; {note}" if note else ""))
+            line += 1
         out.append("")
-    out.append(f"{step:4d}  END")
+    out.append(f"{line:4d}  END")
     return "\n".join(out) + "\n"
 
 
 # ---------------------------------------------------------------- 텍스트 래더
-_GLYPH = {"NO": "-| |-", "NC": "-|/|-", "RE": "-|^|-"}
+_GLYPH = {"NO": "-| |-", "NC": "-|/|-", "RE": "-|P|-"}
 _WIRE = 2  # 블록 안에서 주 배선이 지나는 행
 
 
@@ -112,23 +108,20 @@ def _block(p: Program, e) -> list:
 
 
 def _out_text(p: Program, o) -> str:
-    a = p.dev(o.sym).addr
-    if o.op == "OUT":
-        return f"( {a} )  {o.sym}"
-    if o.op in ("SET", "RST"):
-        return f"[{o.op} {a}]  {o.sym}"
-    if o.op in ("TON", "CTU"):
-        return f"( {a} K{o.k} )  {o.sym}"
-    src = p.dev(o.k).addr if isinstance(o.k, str) else f"K{o.k}"
-    return f"[MOV {src} {a}]  {o.sym}"
+    op, operand = out_operands(p, o)
+    if op == "OUT":
+        return f"-( )- {operand}  {o.sym}"
+    if op in ("SET", "RST"):
+        return f"-({op[0]})- {operand}  {o.sym}"
+    return f"[{op} {operand}]  {o.sym}"
 
 
 def ascii_ladder(p: Program) -> str:
     blocks = [_block(p, r.expr) for r in p.rungs]
     width = max(len(b[0]) for b in blocks) + 2
-    out = [p.name + " - 래더 다이어그램",
-           "-| |- a접점   -|/|- b접점   -|^|- 상승펄스 접점   ( ) 코일/타이머/카운터   [ ] 명령",
-           "타이머 K 는 100 ms 단위", ""]
+    out = [p.name + " - 래더 다이어그램", PLC_MODEL,
+           "-| |- 평상시 열린 접점   -|/|- 평상시 닫힌 접점   -|P|- 양변환 검출 접점",
+           "-( )- 코일   -(S)- 셋 코일   -(R)- 리셋 코일   [TON T 설정값] 설정값 x 100 ms", ""]
     sec = None
     for n, (r, b) in enumerate(zip(p.rungs, blocks), 1):
         if r.section != sec:
@@ -139,31 +132,43 @@ def ascii_ladder(p: Program) -> str:
         for i, row in enumerate(rows):
             j = i - _WIRE
             if j == 0:
-                line = "|-" + row + "-" * (width - len(row)) + "+-" + _out_text(p, r.outs[0])
+                line = "|-" + row + "-" * (width - len(row)) + "+" + _out_text(p, r.outs[0])
             elif 0 < j < len(r.outs):
-                line = "| " + row + " " * (width - len(row)) + "+-" + _out_text(p, r.outs[j])
+                line = "| " + row + " " * (width - len(row)) + "+" + _out_text(p, r.outs[j])
             else:
                 line = "| " + row
             out.append(line.rstrip())
         out.append("|")
-    out.append("|-[ END ]")
+    out.append("|-[END]")
     return "\n".join(out) + "\n"
 
 
-# ---------------------------------------------------------------- 표 / JSON
+# ---------------------------------------------------------------- 표 / CSV / JSON
+_TITLES = {"I": "입력 (P0000~P0001 워드)", "Q": "출력 (P0002~P0003 워드)", "M": "내부 릴레이",
+           "T": "타이머 (TON, 100 ms)", "C": "카운터 (CTU)", "D": "데이터 레지스터"}
+
+
 def io_map_md(p: Program) -> str:
-    titles = {"X": "입력", "Y": "출력", "M": "내부 릴레이", "T": "타이머 (100 ms)",
-              "C": "카운터", "D": "데이터 레지스터"}
     presets = {o.sym: o.k for r in p.rungs for o in r.outs if o.op in ("TON", "CTU")}
-    out = [f"# {p.name} - 디바이스 할당표", ""]
-    for kind, title in titles.items():
-        out += [f"## {title}", "", "| MELSEC-FX | LS XGB | 심볼 | 설정값 | 설명 |", "|---|---|---|---|---|"]
+    out = [f"# {p.name} - 디바이스 할당표", "", PLC_MODEL, ""]
+    for kind, title in _TITLES.items():
+        out += [f"## {title}", "", "| 디바이스 | 변수 | 설정값 | 설명 |", "|---|---|---|---|"]
         for d in p.of_kind(kind):
             k = presets.get(d.sym)
-            pre = "" if k is None else (f"K{k} ({k / 10:g} s)" if kind == "T" else f"K{k}")
-            out.append(f"| {d.addr} | {d.ls_addr} | `{d.sym}` | {pre} | {d.comment} |")
+            pre = "" if k is None else (f"{k} ({k / 10:g} s)" if kind == "T" else str(k))
+            out.append(f"| {d.addr} | `{d.sym}` | {pre} | {d.comment} |")
         out.append("")
     return "\n".join(out)
+
+
+def variables_csv(p: Program) -> str:
+    """XG5000 변수/설명 창에 옮겨 적기 위한 목록 (변수, 타입, 디바이스, 설명문)."""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(["변수", "타입", "디바이스", "설명문"])
+    for d in p.devices.values():
+        w.writerow([d.sym, "WORD" if d.kind == "D" else "BIT", d.addr, d.comment])
+    return buf.getvalue()
 
 
 def _expr_json(e):
@@ -175,11 +180,13 @@ def _expr_json(e):
 def to_json(p: Program) -> dict:
     return {
         "name": p.name,
+        "model": PLC_MODEL,
         "meta": {"STEP_NAMES": _prog.STEP_NAMES, "STEP_IO": _prog.STEP_IO, "FAULTS": FAULTS,
                  "ALM_HOME": _prog.ALM_HOME, "ALM_EMG": _prog.ALM_EMG, "ALM_AIR": _prog.ALM_AIR},
-        "devices": [{"sym": d.sym, "addr": d.addr, "ls": d.ls_addr, "kind": d.kind,
+        "devices": [{"sym": d.sym, "addr": d.addr, "short": d.short, "kind": d.kind,
                      "comment": d.comment} for d in p.devices.values()],
         "rungs": [{"section": r.section, "comment": r.comment, "expr": _expr_json(r.expr),
-                   "outs": [{"op": o.op, "sym": o.sym, "k": o.k} for o in r.outs]}
+                   "outs": [{"op": o.op, "sym": o.sym, "k": o.k, "text": " ".join(out_operands(p, o))}
+                            for o in r.outs]}
                   for r in p.rungs],
     }

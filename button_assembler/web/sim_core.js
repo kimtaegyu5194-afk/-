@@ -20,8 +20,8 @@
         else this.bit[d.sym] = false;
         if (d.kind === "T") this.acc[d.sym] = 0;
         if (d.kind === "C") this.cnt[d.sym] = 0;
-        if (d.kind === "X") this.inputs.push(d.sym);
-        if (d.kind === "Y") this.outputs.push(d.sym);
+        if (d.kind === "I") this.inputs.push(d.sym);
+        if (d.kind === "Q") this.outputs.push(d.sym);
       }
       this.edge = new Map();
       this.cprev = new Map();
@@ -289,13 +289,13 @@
     const a = (s) => dev[s].addr + " " + s;
     const on = (s) => (snap[s] ? "ON" : "OFF");
     const M = prog.meta;
-    if (code === M.ALM_EMG) return ["비상정지 입력 X4 OFF.", "비상정지 버튼 해제 → 리셋 → 원점복귀."];
-    if (code === M.ALM_AIR) return ["압력 스위치 X6 OFF 가 0.5 s 이상 지속.",
+    if (code === M.ALM_EMG) return [`비상정지 입력 ${a("EMG_OK")} OFF.`, "비상정지 버튼 해제 → 리셋 → 원점복귀."];
+    if (code === M.ALM_AIR) return [`압력 스위치 ${a("PS_AIR")} OFF 가 0.5 s 이상 지속.`,
       "공급 압력 P, 레귤레이터 설정, 에어 호스 누설을 확인."];
     if (code === M.ALM_HOME) return ["원점복귀가 10 s 안에 끝나지 않음.",
       `복귀단 센서: ${a("LS_PRESS_UP")}=${on("LS_PRESS_UP")}, ${a("LS_TRANS_BWD")}=${on("LS_TRANS_BWD")}, ${a("LS_CLAMP_BWD")}=${on("LS_CLAMP_BWD")}`,
       "OFF 인 센서의 실린더를 전기 → 공압 → 기구 순으로 점검."];
-    if (code === 6) return ["S6 비전 판정: 트리거(Y5) 후 2 s 안에 OK(X17)/NG(X20) 응답 없음.",
+    if (code === 6) return [`S6 비전 판정: 트리거(${a("VIS_TRIG")}) 후 2 s 안에 OK(${a("VIS_OK")})/NG(${a("VIS_NG")}) 응답 없음.`,
       "비전 컨트롤러 RUN 상태, 트리거 배선, 결과 출력 배선을 확인."];
     const io = M.STEP_IO[code];
     if (!io) return ["알 수 없는 이상 코드 " + code];
@@ -304,7 +304,7 @@
     if (out) {
       lines.push(`[2 신호] 출력 ${a(out)} = ${on(out)}` + (snap[out] ? "" :
         "  ← 출력이 안 나감: 래더에서 인터록 조건 확인" +
-        (code === 3 ? " (S3 는 양수 버튼을 누르고 있어야 Y4 출력)" : "")));
+        (code === 3 ? " (S3 는 양수 버튼을 누르고 있어야 출력됨)" : "")));
     } else {
       lines.push(`[2 신호] 출력 ${a("SOL_PRESS_DN")} = ${on("SOL_PRESS_DN")} (OFF 여야 상승)`);
     }

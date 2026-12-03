@@ -9,9 +9,9 @@ import math
 from dataclasses import dataclass
 
 FAULTS = {
-    "reed_press_dn_dead": "리드 스위치 X15 미감지 (가압 하강단, 단선·위치 틀어짐)",
-    "reed_clamp_fwd_stuck": "리드 스위치 X11 고착 ON (클램프 전진단)",
-    "sol_trans_fwd_dead": "솔레노이드 Y2 코일 불량 (이송 전진 밸브 미전환)",
+    "reed_press_dn_dead": "리드 스위치 LS_PRESS_DN 미감지 (가압 하강단, 단선·위치 틀어짐)",
+    "reed_clamp_fwd_stuck": "리드 스위치 LS_CLAMP_FWD 고착 ON (클램프 전진단)",
+    "sol_trans_fwd_dead": "솔레노이드 SOL_TRANS_FWD 코일 불량 (이송 전진 밸브 미전환)",
     "press_jam": "가압 실린더 기구 간섭 (스트로크 70 % 에서 정지)",
     "trans_slow": "이송 속도 저하 (스피드 컨트롤러 과조임, 1/8 배)",
     "vis_false_ng": "비전 오판정 (양품을 NG 로 판정)",

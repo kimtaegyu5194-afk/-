@@ -20,9 +20,9 @@ def diagnose(program, code: int, snap: dict) -> list:
     a = lambda s: f"{program.dev(s).addr} {s}"
     on = lambda s: "ON" if snap.get(s) else "OFF"
     if code == ALM_EMG:
-        return ["비상정지 입력 X4 OFF.", "비상정지 버튼 해제 -> 리셋 -> 원점복귀."]
+        return [f"비상정지 입력 {a('EMG_OK')} OFF.", "비상정지 버튼 해제 -> 리셋 -> 원점복귀."]
     if code == ALM_AIR:
-        return ["압력 스위치 X6 OFF 가 0.5 s 이상 지속.",
+        return [f"압력 스위치 {a('PS_AIR')} OFF 가 0.5 s 이상 지속.",
                 "공급 압력 P, 레귤레이터 설정, 에어 호스 누설을 확인."]
     if code == ALM_HOME:
         return ["원점복귀가 10 s 안에 끝나지 않음.",
@@ -30,7 +30,8 @@ def diagnose(program, code: int, snap: dict) -> list:
                 f"{a('LS_TRANS_BWD')}={on('LS_TRANS_BWD')}, {a('LS_CLAMP_BWD')}={on('LS_CLAMP_BWD')}",
                 "OFF 인 센서의 실린더를 전기 -> 공압 -> 기구 순으로 점검."]
     if code == 6:
-        return ["S6 비전 판정: 트리거(Y5) 후 2 s 안에 OK(X17)/NG(X20) 응답 없음.",
+        return [f"S6 비전 판정: 트리거({a('VIS_TRIG')}) 후 2 s 안에 "
+                f"OK({a('VIS_OK')})/NG({a('VIS_NG')}) 응답 없음.",
                 "비전 컨트롤러 RUN 상태, 트리거 배선, 결과 출력 배선을 확인."]
     if code not in STEP_IO:
         return [f"알 수 없는 이상 코드 {code}"]
@@ -39,7 +40,7 @@ def diagnose(program, code: int, snap: dict) -> list:
     if out:
         lines.append(f"[2 신호] 출력 {a(out)} = {on(out)}"
                      + ("" if snap.get(out) else "  <- 출력이 안 나감: 래더에서 인터록 조건 확인"
-                        + (" (S3 는 양수 버튼을 누르고 있어야 Y4 출력)" if code == 3 else "")))
+                        + (" (S3 는 양수 버튼을 누르고 있어야 출력됨)" if code == 3 else "")))
     else:
         lines.append(f"[2 신호] 출력 {a('SOL_PRESS_DN')} = {on('SOL_PRESS_DN')} (OFF 여야 상승)")
     if snap.get(leave):
@@ -63,7 +64,7 @@ class Sim:
         self.op = Operator(operator)
         self.dt_ms = self.plant.pr.dt_ms
         self.t_ms = 0
-        self.y = {d.sym: False for d in self.program.of_kind("Y")}
+        self.y = {d.sym: False for d in self.program.of_kind("Q")}
         self.x = {}
         self.events = []  # (t_ms, kind, text)
         self.alarms = []  # (t_ms, code, snapshot)
@@ -138,7 +139,7 @@ class Sim:
 
     def signature(self) -> list:
         """JS 구현과의 대조용: 주기마다 (스텝, 이상코드, 출력 비트열, 실린더 위치)."""
-        ys = "".join("1" if self.y[d.sym] else "0" for d in self.program.of_kind("Y"))
+        ys = "".join("1" if self.y[d.sym] else "0" for d in self.program.of_kind("Q"))
         return [self.plc.word["D_STEP"], self.plc.word["D_ALM"], ys,
                 round(self.plant.clamp.x, 6), round(self.plant.trans.x, 6), round(self.plant.press.x, 6),
                 self.plc.cnt["C_OK"], self.plc.cnt["C_NG"]]

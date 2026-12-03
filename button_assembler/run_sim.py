@@ -20,10 +20,10 @@ def chart(sim: Sim, col_ms: int = 100) -> str:
     for s in TRACE_SIGNALS:
         d = sim.program.devices.get(s)
         line = "".join("█" if r[2][s] else "▁" for r in rows)
-        out.append(f"{d.addr:>4} {s:<14} {line}")
+        out.append(f"{d.addr:>6} {s:<14} {line}")
     ticks = "".join(str(int(r[0] / 1000) % 10) if r[0] % 1000 < col_ms else " " for r in rows)
-    out.append(f"{'':>4} {'t [s]':<14} {ticks}")
-    out.append(f"{'':>4} {'D_STEP':<14} " + "".join(str(r[1] % 10) for r in rows))
+    out.append(f"{'':>6} {'t [s]':<14} {ticks}")
+    out.append(f"{'D00000':>6} {'D_STEP':<14} " + "".join(str(r[1] % 10) for r in rows))
     return "\n".join(out)
 
 
@@ -55,7 +55,7 @@ def main() -> None:
             for line in diagnose(sim.program, code, snap):
                 print(" " * 13 + line)
     pr = sim.plant.pr
-    print(f"\n양품 C0 = {sim.plc.cnt['C_OK']}, 불량 C1 = {sim.plc.cnt['C_NG']}, "
+    print(f"\n양품 C0000 = {sim.plc.cnt['C_OK']}, 불량 C0001 = {sim.plc.cnt['C_NG']}, "
           f"이상 {len(sim.alarms)}회, 충돌 {'있음: ' + sim.plant.crash if sim.plant.crash else '없음'}")
     if sim.cycle_times:
         print(f"사이클 타임 평균 {sum(sim.cycle_times) / len(sim.cycle_times):.2f} s (기동 -> 클램프 후진 완료)")

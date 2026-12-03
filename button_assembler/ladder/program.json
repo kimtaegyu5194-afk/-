@@ -1,5 +1,6 @@
 {
  "name": "버튼 자동 조립기",
+ "model": "LS XGB XBC-H 64점 본체 (XBC-DR64H / XBC-DN64H): 입력 P00000~P0001F, 출력 P00020~P0003F",
  "meta": {
   "STEP_NAMES": {
    "0": "대기",
@@ -47,9 +48,9 @@
    ]
   },
   "FAULTS": {
-   "reed_press_dn_dead": "리드 스위치 X15 미감지 (가압 하강단, 단선·위치 틀어짐)",
-   "reed_clamp_fwd_stuck": "리드 스위치 X11 고착 ON (클램프 전진단)",
-   "sol_trans_fwd_dead": "솔레노이드 Y2 코일 불량 (이송 전진 밸브 미전환)",
+   "reed_press_dn_dead": "리드 스위치 LS_PRESS_DN 미감지 (가압 하강단, 단선·위치 틀어짐)",
+   "reed_clamp_fwd_stuck": "리드 스위치 LS_CLAMP_FWD 고착 ON (클램프 전진단)",
+   "sol_trans_fwd_dead": "솔레노이드 SOL_TRANS_FWD 코일 불량 (이송 전진 밸브 미전환)",
    "press_jam": "가압 실린더 기구 간섭 (스트로크 70 % 에서 정지)",
    "trans_slow": "이송 속도 저하 (스피드 컨트롤러 과조임, 1/8 배)",
    "vis_false_ng": "비전 오판정 (양품을 NG 로 판정)",
@@ -63,505 +64,505 @@
  "devices": [
   {
    "sym": "PB_START_L",
-   "addr": "X0",
-   "ls": "P00000",
-   "kind": "X",
+   "addr": "P00000",
+   "short": "P00",
+   "kind": "I",
    "comment": "양수 기동 버튼 (좌)"
   },
   {
    "sym": "PB_START_R",
-   "addr": "X1",
-   "ls": "P00001",
-   "kind": "X",
+   "addr": "P00001",
+   "short": "P01",
+   "kind": "I",
    "comment": "양수 기동 버튼 (우)"
   },
   {
    "sym": "PB_RESET",
-   "addr": "X2",
-   "ls": "P00002",
-   "kind": "X",
+   "addr": "P00002",
+   "short": "P02",
+   "kind": "I",
    "comment": "리셋 / NG 확인 버튼"
   },
   {
    "sym": "PB_HOME",
-   "addr": "X3",
-   "ls": "P00003",
-   "kind": "X",
+   "addr": "P00003",
+   "short": "P03",
+   "kind": "I",
    "comment": "원점복귀 버튼"
   },
   {
    "sym": "EMG_OK",
-   "addr": "X4",
-   "ls": "P00004",
-   "kind": "X",
+   "addr": "P00004",
+   "short": "P04",
+   "kind": "I",
    "comment": "비상정지 (b접점 배선, 정상 = ON)"
   },
   {
    "sym": "SS_AUTO",
-   "addr": "X5",
-   "ls": "P00005",
-   "kind": "X",
+   "addr": "P00005",
+   "short": "P05",
+   "kind": "I",
    "comment": "자동/수동 셀렉터 (ON = 자동)"
   },
   {
-   "sym": "PS_AIR",
-   "addr": "X6",
-   "ls": "P00006",
-   "kind": "X",
-   "comment": "공압 압력 스위치 (ON = 정상)"
-  },
-  {
-   "sym": "PH_HOUSING",
-   "addr": "X7",
-   "ls": "P00007",
-   "kind": "X",
-   "comment": "하우징 유무 센서"
-  },
-  {
-   "sym": "PH_BUTTON",
-   "addr": "X10",
-   "ls": "P00008",
-   "kind": "X",
-   "comment": "버튼 유무 센서"
-  },
-  {
-   "sym": "LS_CLAMP_FWD",
-   "addr": "X11",
-   "ls": "P00009",
-   "kind": "X",
-   "comment": "클램프 전진단 리드 스위치"
-  },
-  {
-   "sym": "LS_CLAMP_BWD",
-   "addr": "X12",
-   "ls": "P0000A",
-   "kind": "X",
-   "comment": "클램프 후진단 리드 스위치"
-  },
-  {
-   "sym": "LS_TRANS_FWD",
-   "addr": "X13",
-   "ls": "P0000B",
-   "kind": "X",
-   "comment": "이송 전진단 (가압 위치) 리드 스위치"
-  },
-  {
-   "sym": "LS_TRANS_BWD",
-   "addr": "X14",
-   "ls": "P0000C",
-   "kind": "X",
-   "comment": "이송 후진단 (투입 위치) 리드 스위치"
-  },
-  {
-   "sym": "LS_PRESS_DN",
-   "addr": "X15",
-   "ls": "P0000D",
-   "kind": "X",
-   "comment": "가압 하강단 리드 스위치"
-  },
-  {
-   "sym": "LS_PRESS_UP",
-   "addr": "X16",
-   "ls": "P0000E",
-   "kind": "X",
-   "comment": "가압 상승단 리드 스위치"
-  },
-  {
-   "sym": "VIS_OK",
-   "addr": "X17",
-   "ls": "P0000F",
-   "kind": "X",
-   "comment": "비전 판정 OK"
-  },
-  {
-   "sym": "VIS_NG",
-   "addr": "X20",
-   "ls": "P00010",
-   "kind": "X",
-   "comment": "비전 판정 NG"
-  },
-  {
    "sym": "PB_MAN_CLAMP_FWD",
-   "addr": "X21",
-   "ls": "P00011",
-   "kind": "X",
+   "addr": "P00006",
+   "short": "P06",
+   "kind": "I",
    "comment": "수동: 클램프 전진"
   },
   {
    "sym": "PB_MAN_CLAMP_BWD",
-   "addr": "X22",
-   "ls": "P00012",
-   "kind": "X",
+   "addr": "P00007",
+   "short": "P07",
+   "kind": "I",
    "comment": "수동: 클램프 후진"
   },
   {
    "sym": "PB_MAN_TRANS_FWD",
-   "addr": "X23",
-   "ls": "P00013",
-   "kind": "X",
+   "addr": "P00008",
+   "short": "P08",
+   "kind": "I",
    "comment": "수동: 이송 전진"
   },
   {
    "sym": "PB_MAN_TRANS_BWD",
-   "addr": "X24",
-   "ls": "P00014",
-   "kind": "X",
+   "addr": "P00009",
+   "short": "P09",
+   "kind": "I",
    "comment": "수동: 이송 후진"
   },
   {
+   "sym": "PS_AIR",
+   "addr": "P00010",
+   "short": "P10",
+   "kind": "I",
+   "comment": "공압 압력 스위치 (ON = 정상)"
+  },
+  {
+   "sym": "PH_HOUSING",
+   "addr": "P00011",
+   "short": "P11",
+   "kind": "I",
+   "comment": "하우징 유무 센서"
+  },
+  {
+   "sym": "PH_BUTTON",
+   "addr": "P00012",
+   "short": "P12",
+   "kind": "I",
+   "comment": "버튼 유무 센서"
+  },
+  {
+   "sym": "LS_CLAMP_FWD",
+   "addr": "P00013",
+   "short": "P13",
+   "kind": "I",
+   "comment": "클램프 전진단 리드 스위치"
+  },
+  {
+   "sym": "LS_CLAMP_BWD",
+   "addr": "P00014",
+   "short": "P14",
+   "kind": "I",
+   "comment": "클램프 후진단 리드 스위치"
+  },
+  {
+   "sym": "LS_TRANS_FWD",
+   "addr": "P00015",
+   "short": "P15",
+   "kind": "I",
+   "comment": "이송 전진단 (가압 위치) 리드 스위치"
+  },
+  {
+   "sym": "LS_TRANS_BWD",
+   "addr": "P00016",
+   "short": "P16",
+   "kind": "I",
+   "comment": "이송 후진단 (투입 위치) 리드 스위치"
+  },
+  {
+   "sym": "LS_PRESS_DN",
+   "addr": "P00017",
+   "short": "P17",
+   "kind": "I",
+   "comment": "가압 하강단 리드 스위치"
+  },
+  {
+   "sym": "LS_PRESS_UP",
+   "addr": "P00018",
+   "short": "P18",
+   "kind": "I",
+   "comment": "가압 상승단 리드 스위치"
+  },
+  {
+   "sym": "VIS_OK",
+   "addr": "P00019",
+   "short": "P19",
+   "kind": "I",
+   "comment": "비전 판정 OK"
+  },
+  {
+   "sym": "VIS_NG",
+   "addr": "P0001A",
+   "short": "P1A",
+   "kind": "I",
+   "comment": "비전 판정 NG"
+  },
+  {
    "sym": "SOL_CLAMP_FWD",
-   "addr": "Y0",
-   "ls": "P00020",
-   "kind": "Y",
+   "addr": "P00020",
+   "short": "P20",
+   "kind": "Q",
    "comment": "클램프 전진 솔레노이드"
   },
   {
    "sym": "SOL_CLAMP_BWD",
-   "addr": "Y1",
-   "ls": "P00021",
-   "kind": "Y",
+   "addr": "P00021",
+   "short": "P21",
+   "kind": "Q",
    "comment": "클램프 후진 솔레노이드"
   },
   {
    "sym": "SOL_TRANS_FWD",
-   "addr": "Y2",
-   "ls": "P00022",
-   "kind": "Y",
+   "addr": "P00022",
+   "short": "P22",
+   "kind": "Q",
    "comment": "이송 전진 솔레노이드"
   },
   {
    "sym": "SOL_TRANS_BWD",
-   "addr": "Y3",
-   "ls": "P00023",
-   "kind": "Y",
+   "addr": "P00023",
+   "short": "P23",
+   "kind": "Q",
    "comment": "이송 후진 솔레노이드"
   },
   {
    "sym": "SOL_PRESS_DN",
-   "addr": "Y4",
-   "ls": "P00024",
-   "kind": "Y",
+   "addr": "P00024",
+   "short": "P24",
+   "kind": "Q",
    "comment": "가압 하강 솔레노이드 (단동)"
   },
   {
    "sym": "VIS_TRIG",
-   "addr": "Y5",
-   "ls": "P00025",
-   "kind": "Y",
+   "addr": "P00025",
+   "short": "P25",
+   "kind": "Q",
    "comment": "비전 트리거"
   },
   {
    "sym": "TL_GREEN",
-   "addr": "Y6",
-   "ls": "P00026",
-   "kind": "Y",
+   "addr": "P00028",
+   "short": "P28",
+   "kind": "Q",
    "comment": "타워램프 녹색 (운전 중)"
   },
   {
    "sym": "TL_YELLOW",
-   "addr": "Y7",
-   "ls": "P00027",
-   "kind": "Y",
+   "addr": "P00029",
+   "short": "P29",
+   "kind": "Q",
    "comment": "타워램프 황색 (대기)"
   },
   {
    "sym": "TL_RED",
-   "addr": "Y10",
-   "ls": "P00028",
-   "kind": "Y",
+   "addr": "P0002A",
+   "short": "P2A",
+   "kind": "Q",
    "comment": "타워램프 적색 (이상)"
   },
   {
    "sym": "BUZZER",
-   "addr": "Y11",
-   "ls": "P00029",
-   "kind": "Y",
+   "addr": "P0002B",
+   "short": "P2B",
+   "kind": "Q",
    "comment": "부저"
   },
   {
    "sym": "PL_OK",
-   "addr": "Y12",
-   "ls": "P0002A",
-   "kind": "Y",
+   "addr": "P0002C",
+   "short": "P2C",
+   "kind": "Q",
    "comment": "판정 OK 램프"
   },
   {
    "sym": "PL_NG",
-   "addr": "Y13",
-   "ls": "P0002B",
-   "kind": "Y",
+   "addr": "P0002D",
+   "short": "P2D",
+   "kind": "Q",
    "comment": "판정 NG 램프"
   },
   {
    "sym": "RUN_OK",
-   "addr": "M0",
-   "ls": "M00000",
+   "addr": "M00000",
+   "short": "M00000",
    "kind": "M",
    "comment": "운전 가능 (비상정지/공압/이상 없음)"
   },
   {
    "sym": "ORIGIN",
-   "addr": "M1",
-   "ls": "M00001",
+   "addr": "M00001",
+   "short": "M00001",
    "kind": "M",
    "comment": "원점 (전 실린더 복귀)"
   },
   {
    "sym": "TWO_HAND",
-   "addr": "M2",
-   "ls": "M00002",
+   "addr": "M00002",
+   "short": "M00002",
    "kind": "M",
    "comment": "양수 조작 성립"
   },
   {
    "sym": "AUTO_MODE",
-   "addr": "M3",
-   "ls": "M00003",
+   "addr": "M00003",
+   "short": "M00003",
    "kind": "M",
    "comment": "자동 모드"
   },
   {
    "sym": "MAN_MODE",
-   "addr": "M4",
-   "ls": "M00004",
+   "addr": "M00004",
+   "short": "M00004",
    "kind": "M",
    "comment": "수동 모드"
   },
   {
    "sym": "CYCLE_ON",
-   "addr": "M5",
-   "ls": "M00005",
+   "addr": "M00005",
+   "short": "M00005",
    "kind": "M",
    "comment": "사이클 진행 중"
   },
   {
    "sym": "HOMING",
-   "addr": "M6",
-   "ls": "M00006",
+   "addr": "M00006",
+   "short": "M00006",
    "kind": "M",
    "comment": "원점복귀 중"
   },
   {
    "sym": "JUDGE_OK",
-   "addr": "M7",
-   "ls": "M00007",
+   "addr": "M00007",
+   "short": "M00007",
    "kind": "M",
    "comment": "판정 OK 기억"
   },
   {
    "sym": "JUDGE_NG",
-   "addr": "M8",
-   "ls": "M00008",
+   "addr": "M00008",
+   "short": "M00008",
    "kind": "M",
    "comment": "판정 NG 기억"
   },
   {
    "sym": "S1",
-   "addr": "M10",
-   "ls": "M0000A",
+   "addr": "M00011",
+   "short": "M00011",
    "kind": "M",
    "comment": "스텝1 클램프 전진"
   },
   {
    "sym": "S2",
-   "addr": "M11",
-   "ls": "M0000B",
+   "addr": "M00012",
+   "short": "M00012",
    "kind": "M",
    "comment": "스텝2 이송 전진"
   },
   {
    "sym": "S3",
-   "addr": "M12",
-   "ls": "M0000C",
+   "addr": "M00013",
+   "short": "M00013",
    "kind": "M",
    "comment": "스텝3 가압 하강"
   },
   {
    "sym": "S4",
-   "addr": "M13",
-   "ls": "M0000D",
+   "addr": "M00014",
+   "short": "M00014",
    "kind": "M",
    "comment": "스텝4 가압 유지"
   },
   {
    "sym": "S5",
-   "addr": "M14",
-   "ls": "M0000E",
+   "addr": "M00015",
+   "short": "M00015",
    "kind": "M",
    "comment": "스텝5 가압 상승"
   },
   {
    "sym": "S6",
-   "addr": "M15",
-   "ls": "M0000F",
+   "addr": "M00016",
+   "short": "M00016",
    "kind": "M",
    "comment": "스텝6 비전 판정"
   },
   {
    "sym": "S7",
-   "addr": "M16",
-   "ls": "M00010",
+   "addr": "M00017",
+   "short": "M00017",
    "kind": "M",
    "comment": "스텝7 이송 후진"
   },
   {
    "sym": "S8",
-   "addr": "M17",
-   "ls": "M00011",
+   "addr": "M00018",
+   "short": "M00018",
    "kind": "M",
    "comment": "스텝8 클램프 후진"
   },
   {
    "sym": "S9",
-   "addr": "M18",
-   "ls": "M00012",
+   "addr": "M00019",
+   "short": "M00019",
    "kind": "M",
    "comment": "스텝9 취출 대기"
   },
   {
    "sym": "ALM_EMG",
-   "addr": "M30",
-   "ls": "M0001E",
+   "addr": "M00020",
+   "short": "M00020",
    "kind": "M",
    "comment": "이상: 비상정지"
   },
   {
    "sym": "ALM_AIR",
-   "addr": "M31",
-   "ls": "M0001F",
+   "addr": "M00021",
+   "short": "M00021",
    "kind": "M",
    "comment": "이상: 공압 저하"
   },
   {
    "sym": "ALM_STEP",
-   "addr": "M32",
-   "ls": "M00020",
+   "addr": "M00022",
+   "short": "M00022",
    "kind": "M",
    "comment": "이상: 스텝 타임아웃"
   },
   {
    "sym": "ALM_ANY",
-   "addr": "M34",
-   "ls": "M00022",
+   "addr": "M00023",
+   "short": "M00023",
    "kind": "M",
    "comment": "이상 종합"
   },
   {
    "sym": "T_2H",
-   "addr": "T0",
-   "ls": "T0000",
+   "addr": "T0000",
+   "short": "T0000",
    "kind": "T",
    "comment": "양수 동시성 감시 0.5 s"
   },
   {
    "sym": "T_DWELL",
-   "addr": "T1",
-   "ls": "T0001",
+   "addr": "T0001",
+   "short": "T0001",
    "kind": "T",
    "comment": "가압 유지 0.5 s"
   },
   {
    "sym": "T_VIS",
-   "addr": "T2",
-   "ls": "T0002",
+   "addr": "T0002",
+   "short": "T0002",
    "kind": "T",
    "comment": "비전 트리거 안정 지연 0.2 s"
   },
   {
    "sym": "T_AIR",
-   "addr": "T3",
-   "ls": "T0003",
+   "addr": "T0003",
+   "short": "T0003",
    "kind": "T",
    "comment": "공압 저하 필터 0.5 s"
   },
   {
    "sym": "T_CLR",
-   "addr": "T4",
-   "ls": "T0004",
+   "addr": "T0004",
+   "short": "T0004",
    "kind": "T",
    "comment": "카운터 클리어 길게 누름 3 s"
   },
   {
    "sym": "T_S1",
-   "addr": "T10",
-   "ls": "T0010",
+   "addr": "T0011",
+   "short": "T0011",
    "kind": "T",
    "comment": "S1 감시 5 s"
   },
   {
    "sym": "T_S2",
-   "addr": "T11",
-   "ls": "T0011",
+   "addr": "T0012",
+   "short": "T0012",
    "kind": "T",
    "comment": "S2 감시 5 s"
   },
   {
    "sym": "T_S3",
-   "addr": "T12",
-   "ls": "T0012",
+   "addr": "T0013",
+   "short": "T0013",
    "kind": "T",
    "comment": "S3 감시 5 s"
   },
   {
    "sym": "T_S5",
-   "addr": "T14",
-   "ls": "T0014",
+   "addr": "T0015",
+   "short": "T0015",
    "kind": "T",
    "comment": "S5 감시 5 s"
   },
   {
    "sym": "T_S6",
-   "addr": "T15",
-   "ls": "T0015",
+   "addr": "T0016",
+   "short": "T0016",
    "kind": "T",
    "comment": "S6 비전 응답 감시 2 s"
   },
   {
    "sym": "T_S7",
-   "addr": "T16",
-   "ls": "T0016",
+   "addr": "T0017",
+   "short": "T0017",
    "kind": "T",
    "comment": "S7 감시 5 s"
   },
   {
    "sym": "T_S8",
-   "addr": "T17",
-   "ls": "T0017",
+   "addr": "T0018",
+   "short": "T0018",
    "kind": "T",
    "comment": "S8 감시 5 s"
   },
   {
    "sym": "T_HOME",
-   "addr": "T19",
-   "ls": "T0019",
+   "addr": "T0020",
+   "short": "T0020",
    "kind": "T",
    "comment": "원점복귀 감시 10 s"
   },
   {
    "sym": "C_OK",
-   "addr": "C0",
-   "ls": "C0000",
+   "addr": "C0000",
+   "short": "C0000",
    "kind": "C",
    "comment": "양품 수량"
   },
   {
    "sym": "C_NG",
-   "addr": "C1",
-   "ls": "C0001",
+   "addr": "C0001",
+   "short": "C0001",
    "kind": "C",
    "comment": "불량 수량"
   },
   {
    "sym": "D_STEP",
-   "addr": "D0",
-   "ls": "D00000",
+   "addr": "D00000",
+   "short": "D00000",
    "kind": "D",
    "comment": "현재 스텝 번호 (0 대기, 1~9, 20 원점복귀)"
   },
   {
    "sym": "D_ALM",
-   "addr": "D1",
-   "ls": "D00001",
+   "addr": "D00001",
+   "short": "D00001",
    "kind": "D",
    "comment": "이상 코드 (멈춘 스텝 번호 / 20 원점복귀 / 30 비상정지 / 31 공압)"
   }
@@ -594,22 +595,26 @@
     {
      "op": "RST",
      "sym": "ALM_EMG",
-     "k": null
+     "k": null,
+     "text": "RST M00020"
     },
     {
      "op": "RST",
      "sym": "ALM_AIR",
-     "k": null
+     "k": null,
+     "text": "RST M00021"
     },
     {
      "op": "RST",
      "sym": "ALM_STEP",
-     "k": null
+     "k": null,
+     "text": "RST M00022"
     },
     {
      "op": "MOV",
      "sym": "D_ALM",
-     "k": 0
+     "k": 0,
+     "text": "MOV 0 D00001"
     }
    ]
   },
@@ -625,12 +630,14 @@
     {
      "op": "SET",
      "sym": "ALM_EMG",
-     "k": null
+     "k": null,
+     "text": "SET M00020"
     },
     {
      "op": "MOV",
      "sym": "D_ALM",
-     "k": 30
+     "k": 30,
+     "text": "MOV 30 D00001"
     }
    ]
   },
@@ -646,7 +653,8 @@
     {
      "op": "TON",
      "sym": "T_AIR",
-     "k": 5
+     "k": 5,
+     "text": "TON T0003 5"
     }
    ]
   },
@@ -662,12 +670,14 @@
     {
      "op": "SET",
      "sym": "ALM_AIR",
-     "k": null
+     "k": null,
+     "text": "SET M00021"
     },
     {
      "op": "MOV",
      "sym": "D_ALM",
-     "k": 31
+     "k": 31,
+     "text": "MOV 31 D00001"
     }
    ]
   },
@@ -683,7 +693,8 @@
     {
      "op": "TON",
      "sym": "T_S1",
-     "k": 50
+     "k": 50,
+     "text": "TON T0011 50"
     }
    ]
   },
@@ -699,7 +710,8 @@
     {
      "op": "TON",
      "sym": "T_S2",
-     "k": 50
+     "k": 50,
+     "text": "TON T0012 50"
     }
    ]
   },
@@ -715,7 +727,8 @@
     {
      "op": "TON",
      "sym": "T_S3",
-     "k": 50
+     "k": 50,
+     "text": "TON T0013 50"
     }
    ]
   },
@@ -731,7 +744,8 @@
     {
      "op": "TON",
      "sym": "T_S5",
-     "k": 50
+     "k": 50,
+     "text": "TON T0015 50"
     }
    ]
   },
@@ -747,7 +761,8 @@
     {
      "op": "TON",
      "sym": "T_S6",
-     "k": 20
+     "k": 20,
+     "text": "TON T0016 20"
     }
    ]
   },
@@ -763,7 +778,8 @@
     {
      "op": "TON",
      "sym": "T_S7",
-     "k": 50
+     "k": 50,
+     "text": "TON T0017 50"
     }
    ]
   },
@@ -779,7 +795,8 @@
     {
      "op": "TON",
      "sym": "T_S8",
-     "k": 50
+     "k": 50,
+     "text": "TON T0018 50"
     }
    ]
   },
@@ -795,7 +812,8 @@
     {
      "op": "TON",
      "sym": "T_HOME",
-     "k": 100
+     "k": 100,
+     "text": "TON T0020 100"
     }
    ]
   },
@@ -851,12 +869,14 @@
     {
      "op": "SET",
      "sym": "ALM_STEP",
-     "k": null
+     "k": null,
+     "text": "SET M00022"
     },
     {
      "op": "MOV",
      "sym": "D_ALM",
-     "k": "D_STEP"
+     "k": "D_STEP",
+     "text": "MOV D00000 D00001"
     }
    ]
   },
@@ -887,7 +907,8 @@
     {
      "op": "OUT",
      "sym": "ALM_ANY",
-     "k": null
+     "k": null,
+     "text": "OUT M00023"
     }
    ]
   },
@@ -903,47 +924,56 @@
     {
      "op": "RST",
      "sym": "S1",
-     "k": null
+     "k": null,
+     "text": "RST M00011"
     },
     {
      "op": "RST",
      "sym": "S2",
-     "k": null
+     "k": null,
+     "text": "RST M00012"
     },
     {
      "op": "RST",
      "sym": "S3",
-     "k": null
+     "k": null,
+     "text": "RST M00013"
     },
     {
      "op": "RST",
      "sym": "S4",
-     "k": null
+     "k": null,
+     "text": "RST M00014"
     },
     {
      "op": "RST",
      "sym": "S5",
-     "k": null
+     "k": null,
+     "text": "RST M00015"
     },
     {
      "op": "RST",
      "sym": "S6",
-     "k": null
+     "k": null,
+     "text": "RST M00016"
     },
     {
      "op": "RST",
      "sym": "S7",
-     "k": null
+     "k": null,
+     "text": "RST M00017"
     },
     {
      "op": "RST",
      "sym": "S8",
-     "k": null
+     "k": null,
+     "text": "RST M00018"
     },
     {
      "op": "RST",
      "sym": "HOMING",
-     "k": null
+     "k": null,
+     "text": "RST M00006"
     }
    ]
   },
@@ -974,7 +1004,8 @@
     {
      "op": "OUT",
      "sym": "RUN_OK",
-     "k": null
+     "k": null,
+     "text": "OUT M00000"
     }
    ]
   },
@@ -1020,7 +1051,8 @@
     {
      "op": "OUT",
      "sym": "ORIGIN",
-     "k": null
+     "k": null,
+     "text": "OUT M00001"
     }
    ]
   },
@@ -1081,7 +1113,8 @@
     {
      "op": "OUT",
      "sym": "CYCLE_ON",
-     "k": null
+     "k": null,
+     "text": "OUT M00005"
     }
    ]
   },
@@ -1112,7 +1145,8 @@
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 0
+     "k": 0,
+     "text": "MOV 0 D00000"
     }
    ]
   },
@@ -1138,7 +1172,8 @@
     {
      "op": "OUT",
      "sym": "AUTO_MODE",
-     "k": null
+     "k": null,
+     "text": "OUT M00003"
     }
    ]
   },
@@ -1174,7 +1209,8 @@
     {
      "op": "OUT",
      "sym": "MAN_MODE",
-     "k": null
+     "k": null,
+     "text": "OUT M00004"
     }
    ]
   },
@@ -1200,7 +1236,8 @@
     {
      "op": "TON",
      "sym": "T_2H",
-     "k": 5
+     "k": 5,
+     "text": "TON T0000 5"
     }
    ]
   },
@@ -1241,7 +1278,8 @@
     {
      "op": "OUT",
      "sym": "TWO_HAND",
-     "k": null
+     "k": null,
+     "text": "OUT M00002"
     }
    ]
   },
@@ -1277,12 +1315,14 @@
     {
      "op": "SET",
      "sym": "HOMING",
-     "k": null
+     "k": null,
+     "text": "SET M00006"
     },
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 20
+     "k": 20,
+     "text": "MOV 20 D00000"
     }
    ]
   },
@@ -1308,7 +1348,8 @@
     {
      "op": "RST",
      "sym": "HOMING",
-     "k": null
+     "k": null,
+     "text": "RST M00006"
     }
    ]
   },
@@ -1359,22 +1400,26 @@
     {
      "op": "SET",
      "sym": "S1",
-     "k": null
+     "k": null,
+     "text": "SET M00011"
     },
     {
      "op": "RST",
      "sym": "JUDGE_OK",
-     "k": null
+     "k": null,
+     "text": "RST M00007"
     },
     {
      "op": "RST",
      "sym": "JUDGE_NG",
-     "k": null
+     "k": null,
+     "text": "RST M00008"
     },
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 1
+     "k": 1,
+     "text": "MOV 1 D00000"
     }
    ]
   },
@@ -1400,17 +1445,20 @@
     {
      "op": "SET",
      "sym": "S2",
-     "k": null
+     "k": null,
+     "text": "SET M00012"
     },
     {
      "op": "RST",
      "sym": "S1",
-     "k": null
+     "k": null,
+     "text": "RST M00011"
     },
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 2
+     "k": 2,
+     "text": "MOV 2 D00000"
     }
    ]
   },
@@ -1436,17 +1484,20 @@
     {
      "op": "SET",
      "sym": "S3",
-     "k": null
+     "k": null,
+     "text": "SET M00013"
     },
     {
      "op": "RST",
      "sym": "S2",
-     "k": null
+     "k": null,
+     "text": "RST M00012"
     },
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 3
+     "k": 3,
+     "text": "MOV 3 D00000"
     }
    ]
   },
@@ -1472,17 +1523,20 @@
     {
      "op": "SET",
      "sym": "S4",
-     "k": null
+     "k": null,
+     "text": "SET M00014"
     },
     {
      "op": "RST",
      "sym": "S3",
-     "k": null
+     "k": null,
+     "text": "RST M00013"
     },
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 4
+     "k": 4,
+     "text": "MOV 4 D00000"
     }
    ]
   },
@@ -1498,7 +1552,8 @@
     {
      "op": "TON",
      "sym": "T_DWELL",
-     "k": 5
+     "k": 5,
+     "text": "TON T0001 5"
     }
    ]
   },
@@ -1524,17 +1579,20 @@
     {
      "op": "SET",
      "sym": "S5",
-     "k": null
+     "k": null,
+     "text": "SET M00015"
     },
     {
      "op": "RST",
      "sym": "S4",
-     "k": null
+     "k": null,
+     "text": "RST M00014"
     },
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 5
+     "k": 5,
+     "text": "MOV 5 D00000"
     }
    ]
   },
@@ -1560,17 +1618,20 @@
     {
      "op": "SET",
      "sym": "S6",
-     "k": null
+     "k": null,
+     "text": "SET M00016"
     },
     {
      "op": "RST",
      "sym": "S5",
-     "k": null
+     "k": null,
+     "text": "RST M00015"
     },
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 6
+     "k": 6,
+     "text": "MOV 6 D00000"
     }
    ]
   },
@@ -1586,7 +1647,8 @@
     {
      "op": "TON",
      "sym": "T_VIS",
-     "k": 2
+     "k": 2,
+     "text": "TON T0002 2"
     }
    ]
   },
@@ -1622,7 +1684,8 @@
     {
      "op": "SET",
      "sym": "JUDGE_OK",
-     "k": null
+     "k": null,
+     "text": "SET M00007"
     }
    ]
   },
@@ -1653,7 +1716,8 @@
     {
      "op": "SET",
      "sym": "JUDGE_NG",
-     "k": null
+     "k": null,
+     "text": "SET M00008"
     }
    ]
   },
@@ -1689,17 +1753,20 @@
     {
      "op": "SET",
      "sym": "S7",
-     "k": null
+     "k": null,
+     "text": "SET M00017"
     },
     {
      "op": "RST",
      "sym": "S6",
-     "k": null
+     "k": null,
+     "text": "RST M00016"
     },
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 7
+     "k": 7,
+     "text": "MOV 7 D00000"
     }
    ]
   },
@@ -1725,17 +1792,20 @@
     {
      "op": "SET",
      "sym": "S8",
-     "k": null
+     "k": null,
+     "text": "SET M00018"
     },
     {
      "op": "RST",
      "sym": "S7",
-     "k": null
+     "k": null,
+     "text": "RST M00017"
     },
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 8
+     "k": 8,
+     "text": "MOV 8 D00000"
     }
    ]
   },
@@ -1761,17 +1831,20 @@
     {
      "op": "SET",
      "sym": "S9",
-     "k": null
+     "k": null,
+     "text": "SET M00019"
     },
     {
      "op": "RST",
      "sym": "S8",
-     "k": null
+     "k": null,
+     "text": "RST M00018"
     },
     {
      "op": "MOV",
      "sym": "D_STEP",
-     "k": 9
+     "k": 9,
+     "text": "MOV 9 D00000"
     }
    ]
   },
@@ -1797,7 +1870,8 @@
     {
      "op": "RST",
      "sym": "JUDGE_NG",
-     "k": null
+     "k": null,
+     "text": "RST M00008"
     }
    ]
   },
@@ -1828,7 +1902,8 @@
     {
      "op": "RST",
      "sym": "S9",
-     "k": null
+     "k": null,
+     "text": "RST M00019"
     }
    ]
   },
@@ -1874,7 +1949,8 @@
     {
      "op": "OUT",
      "sym": "SOL_CLAMP_FWD",
-     "k": null
+     "k": null,
+     "text": "OUT P00020"
     }
    ]
   },
@@ -1935,7 +2011,8 @@
     {
      "op": "OUT",
      "sym": "SOL_CLAMP_BWD",
-     "k": null
+     "k": null,
+     "text": "OUT P00021"
     }
    ]
   },
@@ -1986,7 +2063,8 @@
     {
      "op": "OUT",
      "sym": "SOL_TRANS_FWD",
-     "k": null
+     "k": null,
+     "text": "OUT P00022"
     }
    ]
   },
@@ -2042,7 +2120,8 @@
     {
      "op": "OUT",
      "sym": "SOL_TRANS_BWD",
-     "k": null
+     "k": null,
+     "text": "OUT P00023"
     }
    ]
   },
@@ -2108,7 +2187,8 @@
     {
      "op": "OUT",
      "sym": "SOL_PRESS_DN",
-     "k": null
+     "k": null,
+     "text": "OUT P00024"
     }
    ]
   },
@@ -2134,7 +2214,8 @@
     {
      "op": "OUT",
      "sym": "VIS_TRIG",
-     "k": null
+     "k": null,
+     "text": "OUT P00025"
     }
    ]
   },
@@ -2170,7 +2251,8 @@
     {
      "op": "OUT",
      "sym": "TL_GREEN",
-     "k": null
+     "k": null,
+     "text": "OUT P00028"
     }
    ]
   },
@@ -2196,7 +2278,8 @@
     {
      "op": "OUT",
      "sym": "TL_YELLOW",
-     "k": null
+     "k": null,
+     "text": "OUT P00029"
     }
    ]
   },
@@ -2212,7 +2295,8 @@
     {
      "op": "OUT",
      "sym": "TL_RED",
-     "k": null
+     "k": null,
+     "text": "OUT P0002A"
     }
    ]
   },
@@ -2238,7 +2322,8 @@
     {
      "op": "OUT",
      "sym": "BUZZER",
-     "k": null
+     "k": null,
+     "text": "OUT P0002B"
     }
    ]
   },
@@ -2254,7 +2339,8 @@
     {
      "op": "OUT",
      "sym": "PL_OK",
-     "k": null
+     "k": null,
+     "text": "OUT P0002C"
     }
    ]
   },
@@ -2270,7 +2356,8 @@
     {
      "op": "OUT",
      "sym": "PL_NG",
-     "k": null
+     "k": null,
+     "text": "OUT P0002D"
     }
    ]
   },
@@ -2286,7 +2373,8 @@
     {
      "op": "CTU",
      "sym": "C_OK",
-     "k": 9999
+     "k": 9999,
+     "text": "CTU C0000 9999"
     }
    ]
   },
@@ -2302,7 +2390,8 @@
     {
      "op": "CTU",
      "sym": "C_NG",
-     "k": 9999
+     "k": 9999,
+     "text": "CTU C0001 9999"
     }
    ]
   },
@@ -2328,7 +2417,8 @@
     {
      "op": "TON",
      "sym": "T_CLR",
-     "k": 30
+     "k": 30,
+     "text": "TON T0004 30"
     }
    ]
   },
@@ -2344,12 +2434,14 @@
     {
      "op": "RST",
      "sym": "C_OK",
-     "k": null
+     "k": null,
+     "text": "RST C0000"
     },
     {
      "op": "RST",
      "sym": "C_NG",
-     "k": null
+     "k": null,
+     "text": "RST C0001"
     }
    ]
   }

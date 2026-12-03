@@ -13,15 +13,15 @@ class PLC:
     def __init__(self, program: Program, scan_ms: int = 10):
         self.p = program
         self.scan_ms = scan_ms
-        self.bit = {d.sym: False for d in program.devices.values() if d.kind in "XYMTC"}
+        self.bit = {d.sym: False for d in program.devices.values() if d.kind in "IQMTC"}
         self.word = {d.sym: 0 for d in program.of_kind("D")}
         self.acc = {d.sym: 0 for d in program.of_kind("T")}  # 타이머 현재값 [ms]
         self.cnt = {d.sym: 0 for d in program.of_kind("C")}  # 카운터 현재값
         self._edge = {}  # 상승펄스 접점의 직전 스캔 상태
         self._cprev = {}  # 카운터 코일의 직전 스캔 렁 상태
         self.rung_on = [False] * len(program.rungs)
-        self._inputs = [d.sym for d in program.of_kind("X")]
-        self._outputs = [d.sym for d in program.of_kind("Y")]
+        self._inputs = [d.sym for d in program.of_kind("I")]
+        self._outputs = [d.sym for d in program.of_kind("Q")]
 
     def scan(self, inputs: dict) -> dict:
         for s in self._inputs:

@@ -1,0 +1,73 @@
+﻿변수,타입,디바이스,설명문
+PB_START_L,BIT,P00000,양수 기동 버튼 (좌)
+PB_START_R,BIT,P00001,양수 기동 버튼 (우)
+PB_RESET,BIT,P00002,리셋 / NG 확인 버튼
+PB_HOME,BIT,P00003,원점복귀 버튼
+EMG_OK,BIT,P00004,"비상정지 (b접점 배선, 정상 = ON)"
+SS_AUTO,BIT,P00005,자동/수동 셀렉터 (ON = 자동)
+PB_MAN_CLAMP_FWD,BIT,P00006,수동: 클램프 전진
+PB_MAN_CLAMP_BWD,BIT,P00007,수동: 클램프 후진
+PB_MAN_TRANS_FWD,BIT,P00008,수동: 이송 전진
+PB_MAN_TRANS_BWD,BIT,P00009,수동: 이송 후진
+PS_AIR,BIT,P00010,공압 압력 스위치 (ON = 정상)
+PH_HOUSING,BIT,P00011,하우징 유무 센서
+PH_BUTTON,BIT,P00012,버튼 유무 센서
+LS_CLAMP_FWD,BIT,P00013,클램프 전진단 리드 스위치
+LS_CLAMP_BWD,BIT,P00014,클램프 후진단 리드 스위치
+LS_TRANS_FWD,BIT,P00015,이송 전진단 (가압 위치) 리드 스위치
+LS_TRANS_BWD,BIT,P00016,이송 후진단 (투입 위치) 리드 스위치
+LS_PRESS_DN,BIT,P00017,가압 하강단 리드 스위치
+LS_PRESS_UP,BIT,P00018,가압 상승단 리드 스위치
+VIS_OK,BIT,P00019,비전 판정 OK
+VIS_NG,BIT,P0001A,비전 판정 NG
+SOL_CLAMP_FWD,BIT,P00020,클램프 전진 솔레노이드
+SOL_CLAMP_BWD,BIT,P00021,클램프 후진 솔레노이드
+SOL_TRANS_FWD,BIT,P00022,이송 전진 솔레노이드
+SOL_TRANS_BWD,BIT,P00023,이송 후진 솔레노이드
+SOL_PRESS_DN,BIT,P00024,가압 하강 솔레노이드 (단동)
+VIS_TRIG,BIT,P00025,비전 트리거
+TL_GREEN,BIT,P00028,타워램프 녹색 (운전 중)
+TL_YELLOW,BIT,P00029,타워램프 황색 (대기)
+TL_RED,BIT,P0002A,타워램프 적색 (이상)
+BUZZER,BIT,P0002B,부저
+PL_OK,BIT,P0002C,판정 OK 램프
+PL_NG,BIT,P0002D,판정 NG 램프
+RUN_OK,BIT,M00000,운전 가능 (비상정지/공압/이상 없음)
+ORIGIN,BIT,M00001,원점 (전 실린더 복귀)
+TWO_HAND,BIT,M00002,양수 조작 성립
+AUTO_MODE,BIT,M00003,자동 모드
+MAN_MODE,BIT,M00004,수동 모드
+CYCLE_ON,BIT,M00005,사이클 진행 중
+HOMING,BIT,M00006,원점복귀 중
+JUDGE_OK,BIT,M00007,판정 OK 기억
+JUDGE_NG,BIT,M00008,판정 NG 기억
+S1,BIT,M00011,스텝1 클램프 전진
+S2,BIT,M00012,스텝2 이송 전진
+S3,BIT,M00013,스텝3 가압 하강
+S4,BIT,M00014,스텝4 가압 유지
+S5,BIT,M00015,스텝5 가압 상승
+S6,BIT,M00016,스텝6 비전 판정
+S7,BIT,M00017,스텝7 이송 후진
+S8,BIT,M00018,스텝8 클램프 후진
+S9,BIT,M00019,스텝9 취출 대기
+ALM_EMG,BIT,M00020,이상: 비상정지
+ALM_AIR,BIT,M00021,이상: 공압 저하
+ALM_STEP,BIT,M00022,이상: 스텝 타임아웃
+ALM_ANY,BIT,M00023,이상 종합
+T_2H,BIT,T0000,양수 동시성 감시 0.5 s
+T_DWELL,BIT,T0001,가압 유지 0.5 s
+T_VIS,BIT,T0002,비전 트리거 안정 지연 0.2 s
+T_AIR,BIT,T0003,공압 저하 필터 0.5 s
+T_CLR,BIT,T0004,카운터 클리어 길게 누름 3 s
+T_S1,BIT,T0011,S1 감시 5 s
+T_S2,BIT,T0012,S2 감시 5 s
+T_S3,BIT,T0013,S3 감시 5 s
+T_S5,BIT,T0015,S5 감시 5 s
+T_S6,BIT,T0016,S6 비전 응답 감시 2 s
+T_S7,BIT,T0017,S7 감시 5 s
+T_S8,BIT,T0018,S8 감시 5 s
+T_HOME,BIT,T0020,원점복귀 감시 10 s
+C_OK,BIT,C0000,양품 수량
+C_NG,BIT,C0001,불량 수량
+D_STEP,WORD,D00000,"현재 스텝 번호 (0 대기, 1~9, 20 원점복귀)"
+D_ALM,WORD,D00001,이상 코드 (멈춘 스텝 번호 / 20 원점복귀 / 30 비상정지 / 31 공압)
