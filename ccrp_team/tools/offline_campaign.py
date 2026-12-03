@@ -30,6 +30,57 @@ from ccrp.motion import ManeuverCarrier                              # noqa: E40
 from ccrp.physics import KinematicCarrier                            # noqa: E402
 from dataclasses import replace                                      # noqa: E402
 from lateral_guidance import GuidedCarrier, GuidedSetpointPredictor  # noqa: E402
+from ccrp.solver import ReleaseSolver                                # noqa: E402
+
+
+class FallLimitedSolver(ReleaseSolver):
+    """안전 게이트: 예측 낙하시간 t_f 가 t_f,max 를 넘는 투하 해는 'fall_time_limit' 으로 보류."""
+
+    def __init__(self, limit, config=None, integrator=None):
+        super().__init__(config, integrator)
+        self.limit = limit
+
+    def solve(self, *args, **kwargs):
+        result = super().solve(*args, **kwargs)
+        if result.valid and result.flight is not None and result.flight.duration > self.limit:
+            return replace(result, status="fall_time_limit")
+        return result
+
+
+def nominal_fall_time(case):
+    """캠페인이 계획한 공칭 투하 시점에서의 낙하시간 (독립 midpoint 적분기)."""
+    sc = from_dict(case["scenario"])
+    t_rel = sc.carrier.initial.time + case["conditions"]["nominal_time"]
+    st = sc.carrier.state_at(t_rel)
+    release = State(t_rel, st.position, st.velocity + sc.delta_v)
+    status, arrival = reference_flight(release, sc.dynamics, sc.target.surface, sc.terrain, 0.004)
+    return arrival.time - t_rel if status == "target" else float("inf")
+
+
+def plan_fall_time(base, campaign, cases, trials, seed, t_max, h_min=2.0, iterations=10):
+    """임무 계획: 공칭 t_f ≤ t_max 가 되는 가장 높은 초기 고도로 각 시행을 다시 생성.
+    고도 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다."""
+    planned = []
+    for i, case in enumerate(cases):
+        def regen(h):
+            cfg = copy.deepcopy(campaign)
+            cfg.setdefault("ranges", {})["height_agl"] = [h, h]
+            return make_cases(base, cfg, i + 1, seed)[i]
+        h0 = case["conditions"]["height_agl"]
+        if nominal_fall_time(case) <= t_max:
+            planned.append(case)
+            continue
+        lo, hi, best = h_min, h0, regen(h_min)
+        for _ in range(iterations):
+            mid = 0.5 * (lo + hi)
+            cand = regen(mid)
+            if nominal_fall_time(cand) <= t_max:
+                lo, best = mid, cand
+            else:
+                hi = mid
+        best["conditions"]["planned_from_height"] = h0
+        planned.append(best)
+    return planned
 from ccrp.reference import reference_flight                          # noqa: E402
 from ccrp.scenario import from_dict                                  # noqa: E402
 from ccrp.scheduler import Executor, ExecutorConfig                  # noqa: E402
@@ -148,7 +199,7 @@ def apply_tracking_error(case, rng, rate_error_rel, onset_lag):
 
 
 def run_case(case, seed, noise, control_period, predictor="measured", correction_tau=0.0,
-             rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7, guidance_options=None):
+             rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7, guidance_options=None, fall_gate=None):
     command = case["scenario"]["carrier"]["motion"]          # 명령 = 캠페인이 계획한 기동
     t0 = case["scenario"]["carrier"].get("time", 0.0)
     guided = predictor.startswith("guided")
@@ -167,6 +218,9 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
     else:
         truth_raw = apply_tracking_error(case, random.Random(seed + 999), rate_error_rel, onset_lag)
         scenario = from_dict(truth_raw)                      # 참값 = 추종오차가 섞인 실제 기동
+    if fall_gate:
+        scenario = replace(scenario, solver=FallLimitedSolver(fall_gate, scenario.solver.config,
+                                                              scenario.solver.integrator))
     if noise.get("accel_sigma", 0) or noise.get("accel_bias_sigma", 0):
         scenario = NoisyAccelScenario(scenario, noise.get("accel_sigma", 0),
                                       noise.get("accel_bias_sigma", 0), random.Random(seed + 7777),
@@ -312,6 +366,9 @@ def main():
     ap.add_argument("--guidance-freeze", type=float, default=0.35, help="u 동결 t_go [s]")
     ap.add_argument("--correction-mode", choices=("additive", "multiplicative"), default="additive",
                     help="guided 예측기 추종오차 보정 방식")
+    ap.add_argument("--fall-gate", type=float, default=None, help="안전 게이트 t_f,max [s]")
+    ap.add_argument("--plan-fall-max", type=float, default=None,
+                    help="임무 계획: 공칭 t_f 가 이 값 이하가 되도록 초기 고도를 낮춤 [s]")
     ap.add_argument("--control-period", type=float, default=0.05)
     ap.add_argument("--base", help="기본 시나리오 JSON (없으면 내장 BASE)")
     ap.add_argument("--out")
@@ -320,6 +377,8 @@ def main():
     base = json.loads(Path(args.base).read_text()) if args.base else copy.deepcopy(BASE)
     campaign = {"profiles": args.profiles, "prediction_kind": args.prediction_kind}
     cases = make_cases(base, campaign, args.trials, args.seed)
+    if args.plan_fall_max:
+        cases = plan_fall_time(base, campaign, cases, args.trials, args.seed, args.plan_fall_max)
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau}
@@ -330,7 +389,7 @@ def main():
                              {"deadband": args.guidance_deadband,
                               "deadband_straight": args.guidance_deadband_straight,
                               "t_freeze": args.guidance_freeze,
-                              "correction_mode": args.correction_mode}))
+                              "correction_mode": args.correction_mode}, args.fall_gate))
         print(f"\r{i+1}/{len(cases)}", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
     table = summarize(rows)
