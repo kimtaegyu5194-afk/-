@@ -207,6 +207,25 @@ def test_non_multipart_body_is_rejected_with_400(client):
     assert response.status_code == 400
 
 
+def test_log_over_summary_time_limit_is_kept_with_null_summary(client, storage_dir, upload_tmp_dir, monkeypatch):
+    """요약 추출이 시간 제한에 걸린 로그도 버리지 않는다: 원본은 저장하고 요약만 비운다."""
+    monkeypatch.setenv("FLIGHTLOG_SUMMARY_SECONDS_BASE", "0.3")
+    monkeypatch.setenv("FLIGHTLOG_SUMMARY_SECONDS_PER_MB", "0.01")
+    content = sample_bytes(SMALL)[:16] + b"\xff" * 3_000_000  # 제한이 없으면 10초쯤 걸린다
+
+    response = upload(client, content)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["truncated"] is True
+    assert body["vehicle_uuid"] is None
+    assert body["summary"] and set(body["summary"].values()) == {None}
+    assert stored_files(storage_dir)[0].endswith(f"/unknown/{body['log_id']}.ulg")
+    assert client.get(f"/api/logs/{body['log_id']}/file").content == content
+    assert client.get("/api/logs").json()["total"] == 1
+    assert list(upload_tmp_dir.iterdir()) == []
+
+
 # --- 완료 기준 4: 크기 제한 -------------------------------------------------------------
 
 

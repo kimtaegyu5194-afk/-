@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from flightlog.config import Settings
+from flightlog.config import Settings, summary_time_limit
 
 
 def test_default_limit_is_300_mb(tmp_path):
@@ -63,5 +63,26 @@ def test_s3_settings_from_env():
     ],
 )
 def test_invalid_env_is_rejected(env):
+    with pytest.raises(ValueError):
+        Settings.from_env(env)
+
+
+def test_summary_time_limit_defaults_to_2_seconds_plus_a_tenth_per_mb():
+    assert summary_time_limit(0, {}) == pytest.approx(2.0)
+    assert summary_time_limit(4 * 1024 * 1024, {}) == pytest.approx(2.4)
+    assert summary_time_limit(300 * 1024 * 1024, {}) == pytest.approx(32.0)
+
+
+def test_summary_time_limit_configurable_by_env():
+    env = {"FLIGHTLOG_SUMMARY_SECONDS_BASE": "5", "FLIGHTLOG_SUMMARY_SECONDS_PER_MB": "0.5"}
+
+    assert summary_time_limit(10 * 1024 * 1024, env) == pytest.approx(10.0)
+
+
+@pytest.mark.parametrize("name", ["FLIGHTLOG_SUMMARY_SECONDS_BASE", "FLIGHTLOG_SUMMARY_SECONDS_PER_MB"])
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "길게"])
+def test_invalid_summary_time_limit_is_rejected_at_startup(tmp_path, name, value):
+    env = {"FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_LOCAL_DIR": str(tmp_path), name: value}
+
     with pytest.raises(ValueError):
         Settings.from_env(env)

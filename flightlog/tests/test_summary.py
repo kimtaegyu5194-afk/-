@@ -1,9 +1,12 @@
 """pyulog로 뽑는 요약. 기대값은 샘플 로그를 pyulog로 직접 열어 확인한 값이다."""
 
+import os
+import time
 import urllib.request
 
 import pytest
 
+from flightlog import summary as summary_module
 from flightlog.summary import NotULogError, summarize
 
 from .conftest import SAMPLE_NAMES, sample_bytes, sample_path
@@ -268,3 +271,84 @@ def test_non_ulog_content_raises(tmp_path, content):
 
     with pytest.raises(NotULogError):
         summarize(path)
+
+
+# --- 머리만 있는 파일, 시간 제한 ----------------------------------------------------------
+
+ULOG_HEADER = sample_bytes("sample.ulg")[:16]
+
+
+def test_header_only_file_is_flagged_truncated(tmp_path):
+    """머리 16바이트는 맞지만 정의도 데이터도 없는 파일. 온전한 로그가 아니다."""
+    path = tmp_path / "header-only.ulg"
+    path.write_bytes(ULOG_HEADER)
+
+    summary, truncated = summarize(path)
+
+    assert truncated is True
+    assert summary["hardware"] is None
+
+
+def slow_log(tmp_path):
+    """제한이 없으면 요약에 10초쯤 걸리는 파일: 머리 뒤가 0xFF 3 MB."""
+    path = tmp_path / "slow.ulg"
+    path.write_bytes(ULOG_HEADER + b"\xff" * 3_000_000)
+    return path
+
+
+@pytest.fixture
+def short_time_limit(monkeypatch):
+    monkeypatch.setenv("FLIGHTLOG_SUMMARY_SECONDS_BASE", "0.3")
+    monkeypatch.setenv("FLIGHTLOG_SUMMARY_SECONDS_PER_MB", "0.01")
+
+
+def test_extraction_over_time_limit_yields_null_summary_flagged_truncated(tmp_path, short_time_limit):
+    path = slow_log(tmp_path)
+
+    started = time.monotonic()
+    summary, truncated = summarize(path)
+    elapsed = time.monotonic() - started
+
+    assert summary == dict.fromkeys(SUMMARY_KEYS)
+    assert truncated is True
+    assert elapsed < 5
+
+
+def test_extraction_over_time_limit_is_really_stopped(tmp_path, short_time_limit, monkeypatch):
+    """제한을 넘긴 추출 프로세스가 남아서 CPU를 계속 쓰면 안 된다."""
+    worker_pids = []
+    real_process = summary_module._WORKERS.Process
+
+    def recording_process(*args, **kwargs):
+        process = real_process(*args, **kwargs)
+        real_start = process.start
+
+        def start():
+            del process.start  # 프로세스 객체가 워커로 넘어갈 때 이 함수가 딸려 가지 않게
+            real_start()
+            worker_pids.append(process.pid)
+
+        process.start = start
+        return process
+
+    monkeypatch.setattr(summary_module._WORKERS, "Process", recording_process)
+
+    summarize(slow_log(tmp_path))
+
+    assert len(worker_pids) == 1
+    with pytest.raises(ProcessLookupError):
+        os.kill(worker_pids[0], 0)
+
+
+def test_time_limit_does_not_affect_intact_logs(short_time_limit):
+    """0.3초 남짓한 제한에서도 온전한 4 MB 샘플은 요약이 나온다."""
+    summary, truncated = summarize(sample_path("sample.ulg"))
+
+    assert truncated is False
+    assert summary["hardware"] == "AUAV_X21"
+
+
+def test_worker_failure_is_an_error_not_a_null_summary(tmp_path):
+    """추출 프로세스가 결과 없이 죽은 것(여기서는 파일 대신 폴더를 줘서)은 시간 제한과 구별한다."""
+    with pytest.raises(RuntimeError):
+        summarize(tmp_path)
