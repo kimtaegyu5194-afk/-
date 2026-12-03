@@ -245,13 +245,20 @@ def test_intact_log_that_hit_the_time_limit_once_gets_its_summary_when_uploaded_
 
     그 기록이 요약 없이 `truncated: true` 로 영영 남으면 안 된다. 같은 파일을 다시 올리면
     새로 저장하지는 않더라도(같은 log_id) 요약은 채워져야 한다.
+
+    첫 응답에서 기체 UUID·하드웨어·펌웨어는 보지 않는다. 제한에 걸리기 전에 파일 머리를 읽었으면
+    채워지고 아니면 null 이라서, 워커가 뜨는 데 걸린 시간에 따라 달라진다.
     """
-    content = sample_bytes("sample.ulg")
+    content = sample_bytes("sample.ulg")  # 온전한 4 MB 로그. 추출에 수십 ms 가 걸려 1 ms 안에는 끝나지 않는다.
     monkeypatch.setenv(BASE, "0.001")
     monkeypatch.setenv(PER_MB, "0.0001")
     first = upload(client, content)
     assert first.status_code == 201, first.text
-    assert first.json()["truncated"] is True and first.json()["summary"]["hardware"] is None
+    assert first.json()["summary_status"] == "timeout"
+    assert first.json()["truncated"] is True
+    assert first.json()["summary"]["hardware"] in (None, "AUAV_X21")
+    assert first.json()["summary"]["flight_modes"] is None
+    assert first.json()["summary"]["log_duration_s"] is None
     monkeypatch.delenv(BASE)
     monkeypatch.delenv(PER_MB)
 
@@ -259,9 +266,41 @@ def test_intact_log_that_hit_the_time_limit_once_gets_its_summary_when_uploaded_
 
     assert again.status_code == 200, again.text
     assert again.json()["log_id"] == first.json()["log_id"]
+    assert again.json()["summary_status"] == "ok"
     assert again.json()["summary"]["hardware"] == "AUAV_X21"
+    assert again.json()["summary"]["flight_modes"] == {"Manual": pytest.approx(68.9, abs=0.1)}
     assert again.json()["truncated"] is False
     assert client.get(f"/api/logs/{first.json()['log_id']}").json() == again.json()
+
+
+def test_uploading_again_never_erases_what_the_record_already_had(client, storage_dir, monkeypatch):
+    """끝이 망가진 로그: 첫 업로드는 제한에 걸렸지만 파일 머리는 읽어서 기체 UUID·하드웨어·펌웨어가 채워졌다.
+
+    같은 파일을 서버가 몹시 바쁠 때 다시 올려 이번에는 머리도 읽기 전에 제한에 걸리면
+    (여기서는 제한을 1 µs 로 줄여 흉내 낸다) 이미 채워져 있던 항목이 지워지면 안 된다.
+    지워지면 기체 UUID 로 찾는 목록에서 그 기록이 사라지고, 원본은 그 UUID 폴더에 남는다.
+    """
+    content = sample_bytes("sample_log_small.ulg") + b"\xff" * 3_000_000
+    uuid = "000600000000383638393239510d0035002d"
+    monkeypatch.setenv(BASE, "1.0")
+    monkeypatch.setenv(PER_MB, "0.01")
+    first = upload(client, content)
+    assert first.status_code == 201, first.text
+    assert first.json()["summary_status"] == "timeout"
+    assert first.json()["vehicle_uuid"] == uuid
+    assert first.json()["summary"]["hardware"] == "CUBEPILOT_CUBEORANGE"
+    assert stored_files(storage_dir)[0].endswith(f"/{uuid}/{first.json()['log_id']}.ulg")
+    monkeypatch.setenv(BASE, "0.000001")
+    monkeypatch.setenv(PER_MB, "0.000001")
+
+    again = upload(client, content)
+
+    assert again.status_code == 200, again.text
+    assert again.json()["log_id"] == first.json()["log_id"]
+    assert again.json()["vehicle_uuid"] == uuid
+    assert again.json()["summary"] == first.json()["summary"]
+    found = client.get("/api/logs", params={"vehicle_uuid": uuid}).json()
+    assert [item["log_id"] for item in found["items"]] == [first.json()["log_id"]]
 
 
 @pytest.mark.parametrize("name", [BASE, PER_MB])

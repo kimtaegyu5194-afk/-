@@ -174,6 +174,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         summary, truncated = extraction
         with open_session() as session:
             log = session.get(FlightLog, log.id)
+            if log.summary_status == "ok":
+                # 추출하는 사이에 다른 요청이 먼저 채웠다. 끝까지 간 요약을 덮어쓰지 않는다.
+                return log
+            if extraction.status != "ok":
+                # 이번에도 끝까지 가지 못했다. 서버가 밀려 지난번보다 덜 읽었을 수 있으므로,
+                # 이미 채워져 있던 항목(기체 UUID, 하드웨어, 펌웨어)은 지우지 않는다.
+                summary = {key: log.summary.get(key) if value is None else value for key, value in summary.items()}
             log.summary = summary
             log.truncated = truncated
             log.summary_status = extraction.status

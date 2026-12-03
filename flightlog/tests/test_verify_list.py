@@ -167,9 +167,33 @@ def test_period_bounds_are_inclusive_start_exclusive_end_with_equal_timestamps(c
     assert from_shared["total"] + to_shared["total"] == COUNT
 
 
-def test_list_items_equal_detail_responses(client, logs):
+def without_messages(log: dict) -> dict:
+    """목록에 실리는 모양: 상세에서 `summary.messages` 만 뺀 것 (건수 `message_count` 는 남는다)."""
+    summary = {key: value for key, value in log["summary"].items() if key != "messages"}
+    return {**log, "summary": summary}
+
+
+def test_list_items_equal_detail_responses_without_messages(client, logs):
+    """목록 항목은 상세 응답에서 `summary.messages` 만 뺀 것과 같다."""
     items = client.get("/api/logs", params={"page_size": 100}).json()["items"]
 
+    assert len(items) == COUNT
     for item in items:
-        assert item == client.get(f"/api/logs/{item['log_id']}").json()
-    assert {item["log_id"]: item for item in items} == {log["log_id"]: log for log in logs}
+        detail = client.get(f"/api/logs/{item['log_id']}").json()
+        assert "messages" in detail["summary"]
+        assert "messages" not in item["summary"]
+        assert item["summary"]["message_count"] == detail["summary"]["message_count"]
+        assert item == without_messages(detail)
+    assert {item["log_id"]: item for item in items} == {log["log_id"]: without_messages(log) for log in logs}
+
+
+def test_list_keeps_message_count_of_a_log_with_warnings(client):
+    """경고가 있는 로그: 목록에는 건수만, 상세에는 문장까지."""
+    uploaded = upload(client, sample_bytes("sample_px4_events.ulg")).json()
+    assert len(uploaded["summary"]["messages"]) == 2
+
+    (item,) = client.get("/api/logs").json()["items"]
+
+    assert item["summary"]["message_count"] == 2
+    assert "messages" not in item["summary"]
+    assert client.get(f"/api/logs/{item['log_id']}").json()["summary"]["messages"] == uploaded["summary"]["messages"]
