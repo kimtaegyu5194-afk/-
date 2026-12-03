@@ -310,6 +310,8 @@ def main():
     ap.add_argument("--guidance-deadband", type=float, default=0.03, help="선회 구간 불감대 [m]")
     ap.add_argument("--guidance-deadband-straight", type=float, default=None, help="직선 구간 불감대 [m]")
     ap.add_argument("--guidance-freeze", type=float, default=0.35, help="u 동결 t_go [s]")
+    ap.add_argument("--correction-mode", choices=("additive", "multiplicative"), default="additive",
+                    help="guided 예측기 추종오차 보정 방식")
     ap.add_argument("--control-period", type=float, default=0.05)
     ap.add_argument("--base", help="기본 시나리오 JSON (없으면 내장 BASE)")
     ap.add_argument("--out")
@@ -327,7 +329,8 @@ def main():
                              args.correction_tau, args.rate_error_rel, args.onset_lag, args.guidance_gain,
                              {"deadband": args.guidance_deadband,
                               "deadband_straight": args.guidance_deadband_straight,
-                              "t_freeze": args.guidance_freeze}))
+                              "t_freeze": args.guidance_freeze,
+                              "correction_mode": args.correction_mode}))
         print(f"\r{i+1}/{len(cases)}", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
     table = summarize(rows)

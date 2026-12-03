@@ -118,7 +118,7 @@ class GuidedSetpointPredictor:
     def __init__(self, truth, t_on, t_off, yaw_c, pitch_c, solver, dynamics, target, terrain, delta_v,
                  release_window=None, correction_tau=0.5, assumed_lag=0.1, gain=0.7, u_max=0.15,
                  step_max=0.05, delta_u=0.01, deadband=0.03, t_freeze=0.35, enabled=True,
-                 deadband_straight=None):
+                 deadband_straight=None, correction_mode="additive", min_rate=0.05, eps_max=0.3):
         self.truth = truth
         self.t_on, self.t_off, self.yaw_c, self.pitch_c = t_on, t_off, yaw_c, pitch_c
         cfg = replace(solver.config, enforce_arrival_limits=False)
@@ -132,7 +132,13 @@ class GuidedSetpointPredictor:
         self.deadband_straight = deadband if deadband_straight is None else deadband_straight
         self.u = 0.0
         self.u_hist_t, self.u_hist = [-math.inf], [0.0]
-        self.r_yaw = self.r_pitch = 0.0
+        self.r_yaw = self.r_pitch = 0.0          # additive: r̂ [rad/s]
+        self.e_yaw = self.e_pitch = 0.0          # multiplicative: ε̂ (실제/명령 − 1)
+        # additive: ψ̇_pred = ψ̇_cmd + r̂ (명령이 0 이어도 잡음이 그대로 들어감)
+        # multiplicative: ψ̇_pred = (1 + ε̂)·ψ̇_cmd, ε̂ 는 |ψ̇_cmd| ≥ min_rate 일 때만 갱신
+        if correction_mode not in ("additive", "multiplicative"):
+            raise ValueError("correction_mode must be additive or multiplicative")
+        self.mode, self.min_rate, self.eps_max = correction_mode, min_rate, eps_max
         self.last_t = None
         self.frozen = False
         self.log = []
@@ -146,21 +152,25 @@ class GuidedSetpointPredictor:
         u = self.u_hist[bisect_right(self.u_hist_t, t) - 1]
         return (self.yaw_c if active else 0.0) + u, (self.pitch_c if active else 0.0)
 
+    def _pred(self, yaw_cmd, pitch_cmd):
+        if self.mode == "multiplicative":
+            return (1 + self.e_yaw) * yaw_cmd, (1 + self.e_pitch) * pitch_cmd
+        return yaw_cmd + self.r_yaw, pitch_cmd + self.r_pitch
+
     def _carrier(self, state, horizon, u):
         t = state.time
-        yaw = self.yaw_c + u + self.r_yaw
-        pitch = self.pitch_c + self.r_pitch
         if t >= self.t_off:
             # 공칭 기동 종료 후에는 보정량 u 만으로 선회 (유도가 계속 작동할 수 있도록)
-            yaw, pitch = u + self.r_yaw, 0.0
+            yaw, _ = self._pred(u, 0.0)
             if abs(yaw) < 1e-12:
                 return KinematicCarrier(state, Vec3(), horizon)
-            return ManeuverCarrier(state, yaw, pitch, horizon, horizon, 0.0)
+            return ManeuverCarrier(state, yaw, 0.0, horizon, horizon, 0.0)
         start = max(0.0, self.t_on - t)
         if start > 0:
             # 기동 전: 직선 구간 뒤에 기동이 시작된다고 예측 (u 는 기동 구간에서만 사용)
-            return ManeuverCarrier(state, self.yaw_c + self.r_yaw, pitch, self.t_off - self.t_on,
-                                   horizon, start)
+            yaw, pitch = self._pred(self.yaw_c, self.pitch_c)
+            return ManeuverCarrier(state, yaw, pitch, self.t_off - self.t_on, horizon, start)
+        yaw, pitch = self._pred(self.yaw_c + u, self.pitch_c)
         return ManeuverCarrier(state, yaw, pitch, self.t_off - t, horizon, 0.0)
 
     def _lateral_error(self, state, horizon, u):
@@ -181,8 +191,17 @@ class GuidedSetpointPredictor:
             c_yaw, c_pitch = self.command_at(t - self.lag)
             dt = 0.05 if self.last_t is None else max(0.0, t - self.last_t)
             alpha = 1 - math.exp(-dt / self.tau) if dt > 0 else 0.0
-            self.r_yaw += ((m_yaw - c_yaw) - self.r_yaw) * alpha
-            self.r_pitch += ((m_pitch - c_pitch) - self.r_pitch) * alpha
+            if self.mode == "multiplicative":
+                lim = self.eps_max
+                if abs(c_yaw) >= self.min_rate:
+                    obs = max(-lim, min(lim, m_yaw / c_yaw - 1))
+                    self.e_yaw += (obs - self.e_yaw) * alpha
+                if abs(c_pitch) >= self.min_rate:
+                    obs = max(-lim, min(lim, m_pitch / c_pitch - 1))
+                    self.e_pitch += (obs - self.e_pitch) * alpha
+            else:
+                self.r_yaw += ((m_yaw - c_yaw) - self.r_yaw) * alpha
+                self.r_pitch += ((m_pitch - c_pitch) - self.r_pitch) * alpha
             self.last_t = t
         # (2) 횡방향 유도: 기동 시작 이후, 동결 전까지
         if self.enabled and not self.frozen and t >= self.t_on:
