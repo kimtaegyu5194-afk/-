@@ -2,14 +2,23 @@
 
 로그에 토픽이나 필드가 없어서 구할 수 없는 항목은 `None` 으로 둔다.
 
-올라온 파일은 믿을 수 없는 입력이고, pyulog는 손상된 구간을 1바이트씩 건너뛰느라 몇 분씩 걸릴 수
-있다. 그래서 추출은 별도 프로세스에서 하고, 시간 제한을 넘으면 그 프로세스를 죽인다.
+올라온 파일은 믿을 수 없는 입력이다. pyulog는 손상된 구간을 1바이트씩 건너뛰느라 몇 분씩 걸릴 수
+있고, 조작된 로그는 메모리를 한없이 쓰게 만들 수 있다. 그래서 추출은 별도 프로세스(워커)에서
+하고, 워커에는 메모리 상한을 걸며, 시간 제한을 넘으면 워커를 죽인다.
 """
 
+import json
 import math
 import multiprocessing
+import multiprocessing.forkserver
+import multiprocessing.util
 import os
+import re
+import resource
 import signal
+import sys
+import time
+import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -18,7 +27,7 @@ from pyulog import ULog
 from pyulog.exceptions import ULogException
 from pyulog.px4_events import PX4Events
 
-from .config import summary_time_limit
+from .config import summary_memory_limit, summary_time_limit
 
 # 요약에 쓰는 토픽만 읽는다. 큰 로그를 통째로 메모리에 올리지 않기 위해서다.
 TOPICS = [
@@ -31,11 +40,9 @@ TOPICS = [
     "event",
 ]
 
-SUMMARY_KEYS = (
-    "vehicle_uuid",
-    "hardware",
-    "firmware_version",
-    "firmware_git_hash",
+# 파일 머리(정의 구간)만 읽어도 나오는 항목. 추출이 끝까지 가지 못해도 여기까지 읽었으면 채운다.
+HEADER_KEYS = ("vehicle_uuid", "hardware", "firmware_version", "firmware_git_hash")
+SUMMARY_KEYS = HEADER_KEYS + (
     "start_time_utc",
     "log_duration_s",
     "flight_time_s",
@@ -44,6 +51,7 @@ SUMMARY_KEYS = (
     "max_speed_m_s",
     "min_battery_voltage_v",
     "messages",
+    "message_count",
     "dropout_count",
     "dropout_duration_s",
 )
@@ -73,59 +81,165 @@ FLIGHT_MODE_NAMES = {
 
 WARNING_LEVELS = {"EMERGENCY", "ALERT", "CRITICAL", "ERROR", "WARNING"}
 
+# 로그에서 온 글자는 믿을 수 없다. 기체 UUID는 저장 경로에도 쓰이므로 이 꼴일 때만 받아들이고,
+# 나머지 문자열은 NUL을 빼고 길이를 자른다.
+SAFE_VEHICLE_UUID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+MAX_INFO_CHARS = 100
+MAX_MESSAGE_CHARS = 500
+# 요약에 싣는 메시지 수. 넘으면 앞쪽 절반과 뒤쪽 절반을 남기고, 전체 건수는 message_count 에 둔다.
+MAX_MESSAGES = 200
+# 워커가 보내는 결과 하나의 최대 크기. 메시지 200건이 모두 가장 길어도 이 안에 든다.
+MAX_RESULT_BYTES = 1024 * 1024
+
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
-# 추출 프로세스는 forkserver에서 갈라져 나온다. 서버 프로세스는 스레드를 쓰므로 직접 fork 하지
-# 않는다. forkserver가 이 모듈(numpy, pyulog 포함)을 미리 불러 두어서 갈라져 나오는 데 수 ms면 된다.
+# 워커는 forkserver에서 갈라져 나온다. 서버 프로세스는 스레드를 쓰므로 직접 fork 하지 않는다.
+# forkserver가 이 모듈(numpy, pyulog 포함)을 미리 불러 두어서 갈라져 나오는 데 수 ms면 된다.
 _WORKERS = multiprocessing.get_context("forkserver")
 _WORKERS.set_forkserver_preload(["__main__", __name__])
 _ORPHAN_GRACE_SECONDS = 5
+# 워커에게 필요 없는 환경 변수. 저장소 키와 DB 주소가 여기에 든다.
+_SECRET_ENV_PREFIXES = ("AWS_", "FLIGHTLOG_")
+_FAILED = {"stage": "failed"}
 
 
 class NotULogError(Exception):
     """ULog로 해석할 수 없는 파일."""
 
 
-def summarize(path: Path) -> tuple[dict, bool]:
-    """`(요약, 잘림 여부)` 를 돌려준다. ULog가 아니면 `NotULogError`.
+class Extraction(tuple):
+    """`summarize` 의 결과. `(요약, 잘림 여부)` 로 풀리고, `status` 는 추출이 어떻게 끝났는지다.
 
-    시간 제한(`config.summary_time_limit`)을 넘으면 추출을 멈추고, 모든 항목이 `None` 인 요약과
-    잘림 여부 `True` 를 돌려준다. 손상된 로그도 원본은 보관할 수 있게 하기 위해서다.
+    - `ok`: 끝까지 뽑았다.
+    - `timeout`: 시간 제한에 걸렸다.
+    - `failed`: 추출 도중 예외가 났다 (메모리 상한에 걸린 경우 포함).
+
+    `ok` 가 아니면 잘림 여부는 `True` 이고, 요약은 파일 머리에서 읽은 항목 말고는 `None` 이다.
+    """
+
+    status: str
+
+    def __new__(cls, summary: dict, truncated: bool, status: str):
+        self = super().__new__(cls, (summary, truncated))
+        self.status = status
+        return self
+
+
+def summarize(path: Path) -> Extraction:
+    """요약을 뽑는다. ULog가 아니면 `NotULogError`.
+
+    시간 제한(`config.summary_time_limit`)을 넘거나 추출이 실패해도 예외를 내지 않고 그 사실을
+    `Extraction.status` 에 담아 돌려준다. 손상된 로그도 원본은 보관할 수 있게 하기 위해서다.
+    워커가 결과 없이 죽은 경우(밖에서 죽임 등)만 `RuntimeError` 다.
 
     multiprocessing으로 프로세스를 띄우므로, 스크립트에서 직접 부를 때는 multiprocessing의 규칙대로
     `if __name__ == "__main__":` 아래에서 불러야 한다.
     """
     time_limit = summary_time_limit(os.path.getsize(path))
     receiver, sender = _WORKERS.Pipe(duplex=False)
-    worker = _WORKERS.Process(target=_extract_into, args=(str(path), sender, time_limit), daemon=True)
+    worker = _WORKERS.Process(
+        target=_extract_into, args=(str(path), sender, time_limit, summary_memory_limit()), daemon=True
+    )
     worker.start()
     sender.close()  # 워커만 쥐고 있어야, 워커가 죽었을 때 받는 쪽이 알 수 있다
+    deadline = time.monotonic() + time_limit
+    header: dict = {}
+    worker_is_done = False
     try:
-        if not receiver.poll(time_limit):
-            worker.kill()
-            return dict.fromkeys(SUMMARY_KEYS), True
-        try:
-            outcome, value = receiver.recv()
-        except EOFError:
-            raise RuntimeError("요약 추출 프로세스가 결과 없이 끝났다") from None
+        while True:
+            if not receiver.poll(max(deadline - time.monotonic(), 0)):
+                return _unfinished(header, "timeout")
+            try:
+                message = json.loads(receiver.recv_bytes(maxlength=MAX_RESULT_BYTES))
+            except EOFError:
+                worker_is_done = True
+                raise RuntimeError("요약 추출 프로세스가 결과 없이 끝났다") from None
+            if message["stage"] != "header":
+                worker_is_done = True
+                break
+            header = message["items"]
     finally:
+        if not worker_is_done:  # 제한을 넘겼거나 약속과 다른 것을 보낸 워커
+            worker.kill()
         worker.join()
         receiver.close()
-    if outcome == "not_ulog":
-        raise NotULogError(value)
-    return value
+
+    if message["stage"] == "not_ulog":
+        raise NotULogError(message["detail"])
+    if message["stage"] == "failed":
+        return _unfinished(header, "failed")
+    summary = {key: message["summary"].get(key) for key in SUMMARY_KEYS}
+    return Extraction(summary, bool(message["truncated"]), "ok")
 
 
-def _extract_into(path: str, sender, time_limit: float) -> None:
-    """추출 프로세스의 본문. 결과를 `sender` 로 보낸다. 그 밖의 오류는 프로세스를 끝낸다."""
+def _unfinished(header: dict, status: str) -> Extraction:
+    summary = dict.fromkeys(SUMMARY_KEYS)
+    summary.update((key, header.get(key)) for key in HEADER_KEYS)
+    return Extraction(summary, True, status)
+
+
+def stop_workers() -> None:
+    """forkserver를 내리고 그 소켓이 놓인 multiprocessing 임시 폴더를 지운다. 서비스를 내릴 때 부른다.
+
+    multiprocessing은 이 정리를 인터프리터가 정상 종료할 때 하는데, uvicorn은 SIGTERM을 받으면
+    정리 단계를 건너뛰고 끝난다. 다시 `summarize` 를 부르면 forkserver는 새로 뜬다.
+    공개된 정리 함수가 없어서 multiprocessing 안쪽 함수 둘을 쓴다 (표준 라이브러리 테스트가 쓰는 것).
+    """
+    multiprocessing.forkserver._forkserver._stop()
+    multiprocessing.util._run_finalizers()
+
+
+def _extract_into(path: str, sender, time_limit: float, memory_limit: int) -> None:
+    """워커의 본문. 파일 머리에서 읽은 항목을 먼저 보내고, 이어서 전체 결과를 보낸다.
+
+    결과는 JSON 바이트로 보낸다. 파일을 읽지 못하는 오류(`OSError`)는 입력 탓이 아니므로 워커를
+    그대로 끝내서 부른 쪽이 서버 오류로 다루게 한다.
+    """
     # 제한을 넘으면 부른 쪽이 죽인다. 부른 쪽이 먼저 죽어서 그러지 못할 때에도 혼자 남아 계속
     # 돌지 않게, 조금 뒤에 스스로 끝나도록 알람을 걸어 둔다 (SIGALRM의 기본 동작은 종료).
     signal.alarm(math.ceil(time_limit) + _ORPHAN_GRACE_SECONDS)
+    _confine(memory_limit)
+    trace = None
     try:
-        result = ("ok", _extract(path))
+        _send(sender, {"stage": "header", "items": _header_items(path)})
+        summary, truncated = _extract(path)
+        result = {"stage": "done", "summary": summary, "truncated": truncated}
     except NotULogError as error:
-        result = ("not_ulog", str(error))
-    sender.send(result)
+        result = {"stage": "not_ulog", "detail": str(error)}
+    except OSError:
+        raise
+    except Exception:
+        # 여기서는 새로 만드는 것을 줄인다. 메모리 상한에 걸려 온 것일 수 있고, 예외가 쥐고 있는
+        # 큰 객체들은 이 블록을 나가야 풀린다.
+        result = _FAILED
+        try:
+            trace = traceback.format_exc()
+        except MemoryError:
+            pass
+    if trace:
+        print(trace, file=sys.stderr)
+    _send(sender, result)
+
+
+def _confine(memory_limit: int) -> None:
+    """워커에서 비밀값이 든 환경 변수를 지우고, 지금보다 `memory_limit` 바이트까지만 더 쓰게 한다.
+
+    상한은 주소 공간(RLIMIT_AS)에 건다. 시작할 때 이미 잡혀 있는 주소 공간은 기계마다 달라서
+    (코어 수에 따라 수백 MB 차이) 지금 크기에 더하는 방식으로 정한다. 리눅스의 /proc 을 읽는다.
+    """
+    for name in [name for name in os.environ if name.startswith(_SECRET_ENV_PREFIXES)]:
+        del os.environ[name]
+    pages = int(Path("/proc/self/statm").read_text().split()[0])
+    limit = pages * resource.getpagesize() + memory_limit
+    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+
+def _send(sender, message: dict) -> None:
+    data = json.dumps(message).encode()
+    if len(data) > MAX_RESULT_BYTES:
+        print(f"요약 결과가 너무 크다 ({len(data)} 바이트)", file=sys.stderr)
+        data = json.dumps(_FAILED).encode()
+    sender.send_bytes(data)
 
 
 class _ReadTracker:
@@ -133,9 +247,10 @@ class _ReadTracker:
 
     pyulog는 메시지마다 머리 3바이트를 읽고 이어서 본문을 읽는다. 온전한 파일은 머리를 읽으려
     할 때 정확히 0바이트가 돌아오며 끝난다. 그 밖에 요청한 것보다 적게 읽힌 적이 있으면 메시지
-    중간에서 파일이 끝난 것이다. 파일 끝 너머로 옮겨 가려 한 적이 있으면, 파일 머리가 알린
-    덧붙인 데이터의 위치보다 파일이 짧은 것이다.
-    (pyulog의 `file_corruption` 은 데이터 구간이 잘린 것을 알려 주지 않는다.)
+    중간에서 파일이 끝난 것이다. (pyulog의 `file_corruption` 은 데이터 구간이 잘린 것을 알려 주지 않는다.)
+
+    `moved_to_end` 는 파일 끝이나 그 너머로 옮겨 간 적이 있는지다. 덧붙인 데이터가 있다고 알린
+    로그에서 그랬다면, 알린 위치에 데이터가 없는 것이다.
     """
 
     _HEADER_SIZE = 3
@@ -144,6 +259,7 @@ class _ReadTracker:
         self._file = file
         self._size = os.fstat(file.fileno()).st_size
         self.missing_data = False
+        self.moved_to_end = False
 
     def read(self, size):
         data = self._file.read(size)
@@ -153,8 +269,8 @@ class _ReadTracker:
 
     def seek(self, *args):
         position = self._file.seek(*args)
-        if position > self._size:
-            self.missing_data = True
+        if position >= self._size:
+            self.moved_to_end = True
         return position
 
     def tell(self):
@@ -162,6 +278,13 @@ class _ReadTracker:
 
     def close(self):
         self._file.close()
+
+
+def _header_items(path: str) -> dict:
+    try:
+        return _identity(ULog(path, parse_header_only=True))
+    except ULogException as error:
+        raise NotULogError(str(error)) from error
 
 
 def _extract(path: str) -> tuple[dict, bool]:
@@ -174,11 +297,9 @@ def _extract(path: str) -> tuple[dict, bool]:
 
     max_altitude, max_speed = _max_altitude_and_speed(ulog)
     landed = _state_durations(ulog, "vehicle_land_detected", "landed")
+    messages, message_count = _warning_messages(ulog)
     summary = {
-        "vehicle_uuid": _info_text(ulog, "sys_uuid"),
-        "hardware": _info_text(ulog, "ver_hw"),
-        "firmware_version": _firmware_version(ulog),
-        "firmware_git_hash": _info_text(ulog, "ver_sw"),
+        **_identity(ulog),
         "start_time_utc": _start_time_utc(ulog),
         "log_duration_s": _log_duration(ulog),
         "flight_time_s": None if landed is None else landed.get(0, 0.0),
@@ -186,13 +307,31 @@ def _extract(path: str) -> tuple[dict, bool]:
         "max_altitude_m": max_altitude,
         "max_speed_m_s": max_speed,
         "min_battery_voltage_v": _min_battery_voltage(ulog),
-        "messages": _warning_messages(ulog),
+        "messages": messages,
+        "message_count": message_count,
         "dropout_count": len(ulog.dropouts),
         "dropout_duration_s": sum(d.duration for d in ulog.dropouts) / 1000,
     }
-    # 형식 정의가 하나도 없으면 로그 내용이 시작되기도 전에 끝난 파일이다 (머리 16바이트뿐인 파일 등).
-    truncated = tracker.missing_data or not ulog.message_formats
+    truncated = (
+        tracker.missing_data
+        # 형식 정의가 하나도 없으면 로그 내용이 시작되기도 전에 끝난 파일이다 (머리 16바이트뿐인 파일 등).
+        or not ulog.message_formats
+        or (ulog.has_data_appended and tracker.moved_to_end)
+    )
     return summary, truncated
+
+
+def _identity(ulog: ULog) -> dict:
+    """파일 머리의 정보 메시지에서 나오는 항목 (`HEADER_KEYS`)."""
+    vehicle_uuid = ulog.msg_info_dict.get("sys_uuid")
+    if not (isinstance(vehicle_uuid, str) and SAFE_VEHICLE_UUID.fullmatch(vehicle_uuid)):
+        vehicle_uuid = None
+    return {
+        "vehicle_uuid": vehicle_uuid,
+        "hardware": _info_text(ulog, "ver_hw"),
+        "firmware_version": _firmware_version(ulog),
+        "firmware_git_hash": _info_text(ulog, "ver_sw"),
+    }
 
 
 def _dataset(ulog: ULog, name: str, *fields: str):
@@ -206,7 +345,13 @@ def _dataset(ulog: ULog, name: str, *fields: str):
 
 def _info_text(ulog: ULog, key: str) -> str | None:
     value = ulog.msg_info_dict.get(key)
-    return value if isinstance(value, str) and value else None
+    if not isinstance(value, str):
+        return None
+    return _clean(value, MAX_INFO_CHARS) or None
+
+
+def _clean(text: str, max_chars: int) -> str:
+    return text.replace("\x00", "").strip()[:max_chars]
 
 
 def _firmware_version(ulog: ULog) -> str | None:
@@ -326,8 +471,12 @@ def _min_battery_voltage(ulog: ULog) -> float | None:
     return round(float(voltage[mask].min()), 3) if mask.any() else None
 
 
-def _warning_messages(ulog: ULog) -> list[dict]:
-    """경고 이상 수준의 메시지와, 수준과 무관하게 failsafe 를 언급하는 메시지."""
+def _warning_messages(ulog: ULog) -> tuple[list[dict], int]:
+    """경고 이상 수준의 메시지와, 수준과 무관하게 failsafe 를 언급하는 메시지. `(목록, 전체 건수)`.
+
+    목록은 `MAX_MESSAGES` 건까지다. 넘으면 시간순으로 앞쪽 절반과 뒤쪽 절반을 남긴다
+    (사고 직전의 메시지가 잘려 나가지 않게).
+    """
     events = PX4Events()
     # pyulog 기본 동작은 로그에 이벤트 정의가 없으면 인터넷에서 내려받는다. 그러지 않게 막는다.
     # 정의가 없는 로그의 이벤트는 "[Unknown event with ID ...]" 로 나온다.
@@ -346,11 +495,17 @@ def _warning_messages(ulog: ULog) -> list[dict]:
             continue
         found.append((message.timestamp, message.log_level_str(), message.message))
 
-    return [
-        {"time_s": _seconds(t - ulog.start_timestamp), "level": level, "text": text.strip()}
-        for t, level, text in sorted(found)
-        if level in WARNING_LEVELS or "failsafe" in text.lower()
+    selected = sorted(
+        (t, level, text) for t, level, text in found if level in WARNING_LEVELS or "failsafe" in text.lower()
+    )
+    kept = selected
+    if len(selected) > MAX_MESSAGES:
+        kept = selected[: MAX_MESSAGES // 2] + selected[-(MAX_MESSAGES // 2) :]
+    messages = [
+        {"time_s": _seconds(t - ulog.start_timestamp), "level": level, "text": _clean(text, MAX_MESSAGE_CHARS)}
+        for t, level, text in kept
     ]
+    return messages, len(selected)
 
 
 def _seconds(microseconds: int) -> float:
