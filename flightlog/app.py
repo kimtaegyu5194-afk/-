@@ -1,25 +1,31 @@
-"""비행기록 서비스의 HTTP API (1단계: 업로드, 목록, 상세, 원본 내려받기).
+"""비행기록 서비스: HTTP API(업로드, 목록, 상세, 원본 내려받기)와 그것을 쓰는 화면.
 
 설정은 환경 변수로 준다 (`config.py` 참고). 저장소 루트에서 실행한다:
 
     uvicorn flightlog.app:create_app --factory
 
-로그인·권한 확인은 여기에 없다 (2단계 범위).
+`FLIGHTLOG_AUTH=groupware` 이면 모든 경로가 그룹웨어 로그인을 확인한다 (`auth.py`).
+화면이 쓰는 정적 파일(`static/`)만 로그인 없이 열린다. 누가 어떤 기록을 볼 수 있는지는 가리지 않는다:
+로그인한 사람은 모든 기록을 본다.
 """
 
 import asyncio
+import logging
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path as FilePath
 
-from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from .auth import AuthUnavailable, GroupwareAuth, User
 from .config import Settings
 from .db import Base, FlightLog
 from .storage import build_storage
@@ -31,6 +37,15 @@ UNKNOWN_VEHICLE = "unknown"
 # 동시 업로드 한도에 걸린 요청에게 알려 주는 다시 시도할 때까지의 시간(초).
 # 업로드 하나는 대개 몇 초 안에 끝난다 (300 MB 로그가 4초 남짓).
 RETRY_AFTER_SECONDS = 5
+STATIC_DIR = FilePath(__file__).parent / "static"
+# 화면은 같은 출처의 파일만 쓴다. 외부 스크립트, 글꼴, 지도 타일을 불러오지 않는다.
+PAGE_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Cache-Control": "no-store",
+}
+log = logging.getLogger("flightlog")
 
 
 def utcnow() -> datetime:
@@ -98,8 +113,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         stop_workers()
 
-    # API 문서 화면과 OpenAPI 스키마는 내지 않는다. 로그인 없이 열려 있는 서비스다.
-    app = FastAPI(title="flightlog", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    auth = GroupwareAuth(settings.auth_session_url) if settings.auth == "groupware" else None
+    if auth is None:
+        log.warning("FLIGHTLOG_AUTH=none: 로그인 확인 없이 실행한다. 주소를 아는 사람은 누구나 올리고 내려받을 수 있다")
+
+    def require_user(request: Request) -> User | None:
+        """모든 경로 앞에서 돈다. 업로드 본문을 받기 전이다."""
+        origin = request.headers.get("origin")
+        if settings.allowed_origin and request.method == "POST" and origin and origin != settings.allowed_origin:
+            raise HTTPException(403, "다른 사이트에서 보낸 요청은 받지 않는다")
+        if auth is None:
+            return None
+        try:
+            user = auth.user_for(request.headers.get("cookie"))
+        except AuthUnavailable as error:
+            log.error("그룹웨어 로그인 확인 실패: %s", error)
+            raise HTTPException(503, "그룹웨어 로그인 확인에 실패했다. 잠시 뒤에 다시 시도하라") from error
+        if user is None:
+            if settings.login_url and not request.url.path.startswith("/api/"):
+                raise HTTPException(303, "그룹웨어 로그인이 필요하다", headers={"Location": settings.login_url})
+            raise HTTPException(401, "그룹웨어 로그인이 필요하다")
+        return user
+
+    # API 문서 화면과 OpenAPI 스키마는 내지 않는다 (외부 CDN 스크립트를 불러온다).
+    app = FastAPI(
+        title="flightlog",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        dependencies=[Depends(require_user)],
+    )
+    # 화면의 스크립트와 스타일. 기록 내용이 들어 있지 않아 로그인 없이 준다.
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     def run_in_upload_thread(function, *args):
         return asyncio.get_running_loop().run_in_executor(upload_threads, function, *args)
@@ -202,6 +248,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if log is None:
             raise HTTPException(404, "그런 비행기록이 없다")
         return log
+
+    @app.get("/")
+    def page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html", media_type="text/html; charset=utf-8", headers=PAGE_HEADERS)
+
+    @app.get("/api/me")
+    def me(user: User | None = Depends(require_user)) -> dict:
+        """화면이 로그인한 사람의 이름을 보여 주는 데 쓴다."""
+        return {"auth": settings.auth, "name": user.name if user else None, "email": user.email if user else None}
 
     @app.post("/api/logs")
     async def upload_log(request: Request, response: Response) -> dict:

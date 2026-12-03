@@ -8,12 +8,12 @@ import pytest
 
 from flightlog.config import MAX_SUMMARY_SECONDS, Settings, summary_memory_limit, summary_time_limit
 
-REQUIRED = {"FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_LOCAL_DIR": "/tmp/x"}
+REQUIRED = {"FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_LOCAL_DIR": "/tmp/x"}
 
 
 def test_default_limit_is_300_mb(tmp_path):
     settings = Settings.from_env(
-        {"FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_LOCAL_DIR": str(tmp_path)}
+        {"FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_LOCAL_DIR": str(tmp_path)}
     )
 
     assert settings.max_upload_bytes == 300 * 1024 * 1024
@@ -25,7 +25,7 @@ def test_default_limit_is_300_mb(tmp_path):
 def test_limit_configurable_by_env(tmp_path):
     settings = Settings.from_env(
         {
-            "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db",
+            "FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db",
             "FLIGHTLOG_LOCAL_DIR": str(tmp_path),
             "FLIGHTLOG_MAX_UPLOAD_BYTES": "1048576",
         }
@@ -37,7 +37,7 @@ def test_limit_configurable_by_env(tmp_path):
 def test_s3_settings_from_env():
     settings = Settings.from_env(
         {
-            "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db",
+            "FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db",
             "FLIGHTLOG_STORAGE": "s3",
             "FLIGHTLOG_S3_BUCKET": "flightlogs",
         }
@@ -50,17 +50,17 @@ def test_s3_settings_from_env():
 @pytest.mark.parametrize(
     "env",
     [
-        {"FLIGHTLOG_LOCAL_DIR": "/tmp/x"},  # DB 주소 없음
-        {"FLIGHTLOG_DATABASE_URL": "sqlite:///x.db"},  # 로컬 폴더 없음
-        {"FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_STORAGE": "s3"},  # 버킷 없음
-        {"FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_STORAGE": "ftp"},
+        {"FLIGHTLOG_AUTH": "none", "FLIGHTLOG_LOCAL_DIR": "/tmp/x"},  # DB 주소 없음
+        {"FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db"},  # 로컬 폴더 없음
+        {"FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_STORAGE": "s3"},  # 버킷 없음
+        {"FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_STORAGE": "ftp"},
         {
-            "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db",
+            "FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db",
             "FLIGHTLOG_LOCAL_DIR": "/tmp/x",
             "FLIGHTLOG_MAX_UPLOAD_BYTES": "많이",
         },
         {
-            "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db",
+            "FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db",
             "FLIGHTLOG_LOCAL_DIR": "/tmp/x",
             "FLIGHTLOG_MAX_UPLOAD_BYTES": "0",
         },
@@ -86,7 +86,7 @@ def test_summary_time_limit_configurable_by_env():
 @pytest.mark.parametrize("name", ["FLIGHTLOG_SUMMARY_SECONDS_BASE", "FLIGHTLOG_SUMMARY_SECONDS_PER_MB"])
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "길게"])
 def test_invalid_summary_time_limit_is_rejected_at_startup(tmp_path, name, value):
-    env = {"FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_LOCAL_DIR": str(tmp_path), name: value}
+    env = {"FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_LOCAL_DIR": str(tmp_path), name: value}
 
     with pytest.raises(ValueError):
         Settings.from_env(env)

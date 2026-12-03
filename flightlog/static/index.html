@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>비행기록</title>
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+<header class="top">
+  <h1>비행기록</h1>
+  <span id="who" class="who"></span>
+</header>
+
+<main>
+  <p id="notice" class="notice" hidden></p>
+
+  <section class="card" aria-labelledby="upload-title">
+    <h2 id="upload-title">비행기록 올리기</h2>
+    <form id="upload-form">
+      <label class="file">
+        <span>PX4 비행기록 파일 (.ulg, 최대 300 MB)</span>
+        <input type="file" id="file" name="file" accept=".ulg" required>
+      </label>
+      <div class="fields">
+        <label><span>조종자</span><input type="text" id="pilot" name="pilot" maxlength="200"></label>
+        <label><span>프로젝트</span><input type="text" name="project" maxlength="200"></label>
+        <label><span>비행 목적</span><input type="text" name="purpose" maxlength="200"></label>
+        <label class="wide"><span>메모</span><input type="text" name="note" maxlength="500"></label>
+      </div>
+      <div class="actions">
+        <button type="submit" id="upload-button">올리기</button>
+        <progress id="progress" max="100" value="0" hidden></progress>
+        <span id="upload-status" role="status"></span>
+      </div>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="list-title">
+    <h2 id="list-title">올라온 기록 <span id="total" class="count"></span></h2>
+    <form id="filter-form" class="filters">
+      <label><span>기체 UUID</span><input type="text" name="vehicle_uuid"></label>
+      <label><span>조종자</span><input type="text" name="pilot"></label>
+      <label><span>프로젝트</span><input type="text" name="project"></label>
+      <button type="submit">찾기</button>
+      <button type="reset" class="plain">조건 지우기</button>
+    </form>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>올린 시각</th><th>파일</th><th>기체</th><th>펌웨어</th><th>기록 길이</th>
+            <th>최대 고도</th><th>배터리 최저</th><th>조종자</th><th>상태</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p id="empty" class="empty" hidden>조건에 맞는 기록이 없습니다.</p>
+    <div class="pager">
+      <button type="button" id="prev" class="plain">이전</button>
+      <span id="page-label"></span>
+      <button type="button" id="next" class="plain">다음</button>
+    </div>
+  </section>
+</main>
+
+<dialog id="detail" aria-labelledby="detail-title">
+  <div class="detail-head">
+    <h2 id="detail-title"></h2>
+    <button type="button" id="detail-close" class="plain">닫기</button>
+  </div>
+  <p id="detail-warning" class="notice" hidden></p>
+  <dl id="detail-fields"></dl>
+  <h3>비행 모드별 시간</h3>
+  <ul id="detail-modes"></ul>
+  <h3>경고와 오류 메시지 <span id="detail-message-count" class="count"></span></h3>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>시각</th><th>수준</th><th>내용</th></tr></thead>
+      <tbody id="detail-messages"></tbody>
+    </table>
+  </div>
+  <p><a id="detail-download" class="button" download>원본 파일 내려받기</a></p>
+</dialog>
+
+<script src="static/app.js"></script>
+</body>
+</html>

@@ -12,6 +12,12 @@
 | `FLIGHTLOG_SUMMARY_SECONDS_BASE` | 요약 추출 시간 제한 가운데 파일 크기와 무관한 부분 (초) | 2 |
 | `FLIGHTLOG_SUMMARY_SECONDS_PER_MB` | 요약 추출 시간 제한 가운데 파일 1 MB마다 더하는 부분 (초) | 0.1 |
 | `FLIGHTLOG_SUMMARY_MEMORY_MB` | 요약 추출 프로세스 하나가 시작한 뒤 더 쓸 수 있는 메모리 (MB) | 768 |
+| `FLIGHTLOG_AUTH` | 로그인 확인 방식: `groupware` 또는 `none` | 없음 (필수) |
+| `FLIGHTLOG_AUTH_SESSION_URL` | `groupware` 일 때 그룹웨어의 세션 확인 주소 (`.../api/auth/session`) | 없음 (`groupware` 이면 필수) |
+| `FLIGHTLOG_LOGIN_URL` | 로그인하지 않은 사람이 화면을 열었을 때 보낼 주소 | 없음 (401로 답한다) |
+| `FLIGHTLOG_ALLOWED_ORIGIN` | 올리기 요청을 받아 줄 출처. 예: `https://www.skyed.net` | 없음 (확인하지 않는다) |
+
+`FLIGHTLOG_AUTH` 에는 기본값이 없다. 빠뜨린 채 띄워서 로그인 없이 열리는 일이 없게 하려는 것이다.
 
 S3 접속 키, 리전, 엔드포인트는 boto3가 직접 읽는 표준 환경 변수로 준다:
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`,
@@ -79,6 +85,10 @@ class Settings:
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES
     max_concurrent_uploads: int = DEFAULT_MAX_CONCURRENT_UPLOADS
     max_summary_workers: int = DEFAULT_MAX_SUMMARY_WORKERS
+    auth: str = "none"
+    auth_session_url: str | None = None
+    login_url: str | None = None
+    allowed_origin: str | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> "Settings":
@@ -98,6 +108,16 @@ class Settings:
         else:
             raise ValueError(f"FLIGHTLOG_STORAGE 는 local 또는 s3 여야 한다: {storage!r}")
 
+        auth = env.get("FLIGHTLOG_AUTH")
+        auth_session_url = env.get("FLIGHTLOG_AUTH_SESSION_URL") or None
+        if auth == "groupware":
+            if not auth_session_url:
+                raise ValueError("FLIGHTLOG_AUTH=groupware 이면 FLIGHTLOG_AUTH_SESSION_URL 이 필요하다")
+            if not auth_session_url.startswith(("http://", "https://")):
+                raise ValueError("FLIGHTLOG_AUTH_SESSION_URL 은 http:// 또는 https:// 로 시작해야 한다")
+        elif auth != "none":
+            raise ValueError(f"FLIGHTLOG_AUTH 를 groupware 또는 none 으로 정해야 한다: {auth!r}")
+
         # 잘못된 값이면 첫 업로드가 아니라 시작할 때 알린다
         summary_time_limit(0, env)
         summary_memory_limit(env)
@@ -112,4 +132,8 @@ class Settings:
                 env, "FLIGHTLOG_MAX_CONCURRENT_UPLOADS", DEFAULT_MAX_CONCURRENT_UPLOADS
             ),
             max_summary_workers=_positive_int(env, "FLIGHTLOG_MAX_SUMMARY_WORKERS", DEFAULT_MAX_SUMMARY_WORKERS),
+            auth=auth,
+            auth_session_url=auth_session_url,
+            login_url=env.get("FLIGHTLOG_LOGIN_URL") or None,
+            allowed_origin=(env.get("FLIGHTLOG_ALLOWED_ORIGIN") or "").rstrip("/") or None,
         )

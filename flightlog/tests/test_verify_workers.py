@@ -306,7 +306,7 @@ def test_uploading_again_never_erases_what_the_record_already_had(client, storag
 @pytest.mark.parametrize("name", [BASE, PER_MB])
 def test_time_limit_too_long_to_wait_for_is_refused_at_startup_or_works(client, tmp_path, monkeypatch, name):
     """1e7 초(넉 달)처럼 '사실상 제한 없음'으로 준 값. 시작할 때 거절하든가, 아니면 업로드가 돼야 한다."""
-    env = {"FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_LOCAL_DIR": str(tmp_path), name: "1e7"}
+    env = {"FLIGHTLOG_AUTH": "none", "FLIGHTLOG_DATABASE_URL": "sqlite:///x.db", "FLIGHTLOG_LOCAL_DIR": str(tmp_path), name: "1e7"}
     try:
         Settings.from_env(env)
     except ValueError:
@@ -522,6 +522,7 @@ def test_server_stopped_with_sigterm_leaves_no_process_and_no_temp_file():
         socket_path = work / "http.sock"
         env = dict(
             os.environ,
+            FLIGHTLOG_AUTH="none",
             FLIGHTLOG_DATABASE_URL=f"sqlite:///{work / 'flightlog.db'}",
             FLIGHTLOG_LOCAL_DIR=str(work / "objects"),
             TMPDIR=str(temp_dir),
