@@ -1,0 +1,374 @@
+; 버튼 자동 조립기
+; LS XGB (XG5000) 니모닉. 입력 P0000~, 출력 P0002~ 배정 가정. T0000~T0499 = 100 ms 타이머.
+
+; ===== 1. 이상 감지 · 인터록 =====
+
+; N01 이상 리셋 (원인이 남아 있으면 아래 렁에서 다시 SET)
+   0  LOADP    P00002        ; PB_RESET
+   1  AND      P00004        ; EMG_OK
+   2  AND      P00006        ; PS_AIR
+   3  RST      M0001E        ; ALM_EMG
+   4  RST      M0001F        ; ALM_AIR
+   5  RST      M00020        ; ALM_STEP
+   6  MOV      0 D00001      ; 0 -> D_ALM
+
+; N02 비상정지
+   7  LOAD NOT P00004        ; EMG_OK
+   8  SET      M0001E        ; ALM_EMG
+   9  MOV      30 D00001     ; 30 -> D_ALM
+
+; N03 공압 저하 필터
+  10  LOAD NOT P00006        ; PS_AIR
+  11  TON      T0003 5       ; T_AIR 0.5 s
+
+; N04 공압 저하
+  12  LOAD     T0003         ; T_AIR
+  13  SET      M0001F        ; ALM_AIR
+  14  MOV      31 D00001     ; 31 -> D_ALM
+
+; N05 S1 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상
+  15  LOAD     M0000A        ; S1
+  16  TON      T0010 50      ; T_S1 5 s
+
+; N06 S2 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상
+  17  LOAD     M0000B        ; S2
+  18  TON      T0011 50      ; T_S2 5 s
+
+; N07 S3 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상
+  19  LOAD     M0000C        ; S3
+  20  TON      T0012 50      ; T_S3 5 s
+
+; N08 S5 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상
+  21  LOAD     M0000E        ; S5
+  22  TON      T0014 50      ; T_S5 5 s
+
+; N09 S6 감시 타이머: 스텝이 2 s 안에 끝나지 않으면 이상
+  23  LOAD     M0000F        ; S6
+  24  TON      T0015 20      ; T_S6 2 s
+
+; N10 S7 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상
+  25  LOAD     M00010        ; S7
+  26  TON      T0016 50      ; T_S7 5 s
+
+; N11 S8 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상
+  27  LOAD     M00011        ; S8
+  28  TON      T0017 50      ; T_S8 5 s
+
+; N12 원점복귀 감시 타이머
+  29  LOAD     M00006        ; HOMING
+  30  TON      T0019 100     ; T_HOME 10 s
+
+; N13 스텝 타임아웃: 멈춘 스텝 번호 D_STEP 을 이상 코드 D_ALM 에 기록
+  31  LOAD     T0010         ; T_S1
+  32  OR       T0011         ; T_S2
+  33  OR       T0012         ; T_S3
+  34  OR       T0014         ; T_S5
+  35  OR       T0015         ; T_S6
+  36  OR       T0016         ; T_S7
+  37  OR       T0017         ; T_S8
+  38  OR       T0019         ; T_HOME
+  39  SET      M00020        ; ALM_STEP
+  40  MOV      D00000 D00001 ; D_STEP -> D_ALM
+
+; N14 이상 종합
+  41  LOAD     M0001E        ; ALM_EMG
+  42  OR       M0001F        ; ALM_AIR
+  43  OR       M00020        ; ALM_STEP
+  44  OUT      M00022        ; ALM_ANY
+
+; N15 이상 발생 시 진행 스텝 해제 (S9 취출 대기는 유지)
+  45  LOAD     M00022        ; ALM_ANY
+  46  RST      M0000A        ; S1
+  47  RST      M0000B        ; S2
+  48  RST      M0000C        ; S3
+  49  RST      M0000D        ; S4
+  50  RST      M0000E        ; S5
+  51  RST      M0000F        ; S6
+  52  RST      M00010        ; S7
+  53  RST      M00011        ; S8
+  54  RST      M00006        ; HOMING
+
+; N16 운전 가능
+  55  LOAD     P00004        ; EMG_OK
+  56  AND      P00006        ; PS_AIR
+  57  AND NOT  M00022        ; ALM_ANY
+  58  OUT      M00000        ; RUN_OK
+
+; ===== 2. 운전 모드 · 기동 조건 =====
+
+; N17 원점: 3개 실린더 모두 복귀단 ON, 전진단 OFF
+  59  LOAD     P0000A        ; LS_CLAMP_BWD
+  60  AND NOT  P00009        ; LS_CLAMP_FWD
+  61  AND      P0000C        ; LS_TRANS_BWD
+  62  AND NOT  P0000B        ; LS_TRANS_FWD
+  63  AND      P0000E        ; LS_PRESS_UP
+  64  AND NOT  P0000D        ; LS_PRESS_DN
+  65  OUT      M00001        ; ORIGIN
+
+; N18 사이클 진행 중
+  66  LOAD     M0000A        ; S1
+  67  OR       M0000B        ; S2
+  68  OR       M0000C        ; S3
+  69  OR       M0000D        ; S4
+  70  OR       M0000E        ; S5
+  71  OR       M0000F        ; S6
+  72  OR       M00010        ; S7
+  73  OR       M00011        ; S8
+  74  OR       M00012        ; S9
+  75  OUT      M00005        ; CYCLE_ON
+
+; N19 대기 중이면 스텝 번호 0 (이상 중에는 멈춘 스텝 번호를 유지)
+  76  LOAD NOT M00005        ; CYCLE_ON
+  77  AND NOT  M00006        ; HOMING
+  78  AND NOT  M00022        ; ALM_ANY
+  79  MOV      0 D00000      ; 0 -> D_STEP
+
+; N20 자동 모드
+  80  LOAD     P00005        ; SS_AUTO
+  81  AND      M00000        ; RUN_OK
+  82  OUT      M00003        ; AUTO_MODE
+
+; N21 수동 모드
+  83  LOAD NOT P00005        ; SS_AUTO
+  84  AND      M00000        ; RUN_OK
+  85  AND NOT  M00005        ; CYCLE_ON
+  86  AND NOT  M00006        ; HOMING
+  87  OUT      M00004        ; MAN_MODE
+
+; N22 양수 동시성 타이머: 첫 버튼부터 0.5 s
+  88  LOAD     P00000        ; PB_START_L
+  89  OR       P00001        ; PB_START_R
+  90  TON      T0000 5       ; T_2H 0.5 s
+
+; N23 양수 조작 성립: 0.5 s 안에 둘 다 누름, 둘 다 누르는 동안 자기유지
+  91  LOAD     P00000        ; PB_START_L
+  92  AND      P00001        ; PB_START_R
+  93  LOAD NOT T0000         ; T_2H
+  94  OR       M00002        ; TWO_HAND
+  95  AND LOAD               
+  96  OUT      M00002        ; TWO_HAND
+
+; ===== 3. 원점복귀 =====
+
+; N24 원점복귀 시작
+  97  LOADP    P00003        ; PB_HOME
+  98  AND      M00000        ; RUN_OK
+  99  AND NOT  M00005        ; CYCLE_ON
+ 100  AND NOT  M00001        ; ORIGIN
+ 101  SET      M00006        ; HOMING
+ 102  MOV      20 D00000     ; 20 -> D_STEP
+
+; N25 원점복귀 완료
+ 103  LOAD     M00006        ; HOMING
+ 104  AND      M00001        ; ORIGIN
+ 105  RST      M00006        ; HOMING
+
+; ===== 4. 자동 시퀀스 (스텝 릴레이 SET/RST) =====
+
+; N26 기동: 자동 + 원점 + 부품 2종 있음 + 양수 조작 -> S1
+ 106  LOADP    M00002        ; TWO_HAND
+ 107  AND      M00003        ; AUTO_MODE
+ 108  AND      M00001        ; ORIGIN
+ 109  AND      P00007        ; PH_HOUSING
+ 110  AND      P00008        ; PH_BUTTON
+ 111  AND NOT  M00005        ; CYCLE_ON
+ 112  AND NOT  M00006        ; HOMING
+ 113  SET      M0000A        ; S1
+ 114  RST      M00007        ; JUDGE_OK
+ 115  RST      M00008        ; JUDGE_NG
+ 116  MOV      1 D00000      ; 1 -> D_STEP
+
+; N27 S1 -> S2: 클램프 전진단
+ 117  LOAD     M0000A        ; S1
+ 118  AND      P00009        ; LS_CLAMP_FWD
+ 119  SET      M0000B        ; S2
+ 120  RST      M0000A        ; S1
+ 121  MOV      2 D00000      ; 2 -> D_STEP
+
+; N28 S2 -> S3: 이송 전진단
+ 122  LOAD     M0000B        ; S2
+ 123  AND      P0000B        ; LS_TRANS_FWD
+ 124  SET      M0000C        ; S3
+ 125  RST      M0000B        ; S2
+ 126  MOV      3 D00000      ; 3 -> D_STEP
+
+; N29 S3 -> S4: 가압 하강단
+ 127  LOAD     M0000C        ; S3
+ 128  AND      P0000D        ; LS_PRESS_DN
+ 129  SET      M0000D        ; S4
+ 130  RST      M0000C        ; S3
+ 131  MOV      4 D00000      ; 4 -> D_STEP
+
+; N30 가압 유지 시간
+ 132  LOAD     M0000D        ; S4
+ 133  TON      T0001 5       ; T_DWELL 0.5 s
+
+; N31 S4 -> S5: 유지 완료
+ 134  LOAD     M0000D        ; S4
+ 135  AND      T0001         ; T_DWELL
+ 136  SET      M0000E        ; S5
+ 137  RST      M0000D        ; S4
+ 138  MOV      5 D00000      ; 5 -> D_STEP
+
+; N32 S5 -> S6: 가압 상승단
+ 139  LOAD     M0000E        ; S5
+ 140  AND      P0000E        ; LS_PRESS_UP
+ 141  SET      M0000F        ; S6
+ 142  RST      M0000E        ; S5
+ 143  MOV      6 D00000      ; 6 -> D_STEP
+
+; N33 비전 트리거 전 안정 지연
+ 144  LOAD     M0000F        ; S6
+ 145  TON      T0002 2       ; T_VIS 0.2 s
+
+; N34 판정 OK 기억 (트리거 출력 이후의 결과만 채택)
+ 146  LOAD     M0000F        ; S6
+ 147  AND      P00025        ; VIS_TRIG
+ 148  AND      P0000F        ; VIS_OK
+ 149  AND NOT  P00010        ; VIS_NG
+ 150  SET      M00007        ; JUDGE_OK
+
+; N35 판정 NG 기억
+ 151  LOAD     M0000F        ; S6
+ 152  AND      P00025        ; VIS_TRIG
+ 153  AND      P00010        ; VIS_NG
+ 154  SET      M00008        ; JUDGE_NG
+
+; N36 S6 -> S7: 판정 완료
+ 155  LOAD     M0000F        ; S6
+ 156  LOAD     M00007        ; JUDGE_OK
+ 157  OR       M00008        ; JUDGE_NG
+ 158  AND LOAD               
+ 159  SET      M00010        ; S7
+ 160  RST      M0000F        ; S6
+ 161  MOV      7 D00000      ; 7 -> D_STEP
+
+; N37 S7 -> S8: 이송 후진단
+ 162  LOAD     M00010        ; S7
+ 163  AND      P0000C        ; LS_TRANS_BWD
+ 164  SET      M00011        ; S8
+ 165  RST      M00010        ; S7
+ 166  MOV      8 D00000      ; 8 -> D_STEP
+
+; N38 S8 -> S9: 클램프 후진단
+ 167  LOAD     M00011        ; S8
+ 168  AND      P0000A        ; LS_CLAMP_BWD
+ 169  SET      M00012        ; S9
+ 170  RST      M00011        ; S8
+ 171  MOV      9 D00000      ; 9 -> D_STEP
+
+; N39 NG 확인: 리셋 버튼을 눌러야 취출 완료로 인정
+ 172  LOAD     M00012        ; S9
+ 173  ANDP     P00002        ; PB_RESET
+ 174  RST      M00008        ; JUDGE_NG
+
+; N40 사이클 종료: 제품 취출 확인
+ 175  LOAD     M00012        ; S9
+ 176  AND NOT  P00007        ; PH_HOUSING
+ 177  AND NOT  M00008        ; JUDGE_NG
+ 178  RST      M00012        ; S9
+
+; ===== 5. 출력 =====
+
+; N41 클램프 전진
+ 179  LOAD     M0000A        ; S1
+ 180  LOAD     M00004        ; MAN_MODE
+ 181  AND      P00011        ; PB_MAN_CLAMP_FWD
+ 182  OR LOAD                
+ 183  AND NOT  P00021        ; SOL_CLAMP_BWD
+ 184  OUT      P00020        ; SOL_CLAMP_FWD
+
+; N42 클램프 후진: 이송 후진단 + 가압 상승단에서만
+ 185  LOAD     M00011        ; S8
+ 186  OR       M00006        ; HOMING
+ 187  LOAD     M00004        ; MAN_MODE
+ 188  AND      P00012        ; PB_MAN_CLAMP_BWD
+ 189  OR LOAD                
+ 190  AND      P0000C        ; LS_TRANS_BWD
+ 191  AND      P0000E        ; LS_PRESS_UP
+ 192  AND NOT  P00020        ; SOL_CLAMP_FWD
+ 193  OUT      P00021        ; SOL_CLAMP_BWD
+
+; N43 이송 전진: 가압 상승단에서만
+ 194  LOAD     M0000B        ; S2
+ 195  LOAD     M00004        ; MAN_MODE
+ 196  AND      P00013        ; PB_MAN_TRANS_FWD
+ 197  OR LOAD                
+ 198  AND      P0000E        ; LS_PRESS_UP
+ 199  AND NOT  P00023        ; SOL_TRANS_BWD
+ 200  OUT      P00022        ; SOL_TRANS_FWD
+
+; N44 이송 후진: 가압 상승단에서만
+ 201  LOAD     M00010        ; S7
+ 202  OR       M00006        ; HOMING
+ 203  LOAD     M00004        ; MAN_MODE
+ 204  AND      P00014        ; PB_MAN_TRANS_BWD
+ 205  OR LOAD                
+ 206  AND      P0000E        ; LS_PRESS_UP
+ 207  AND NOT  P00022        ; SOL_TRANS_FWD
+ 208  OUT      P00023        ; SOL_TRANS_BWD
+
+; N45 가압 하강: 클램프 전진단 + 이송 전진단. S3 는 양수 버튼을 누르는 동안만 하강 (놓으면 상승)
+ 209  LOAD     M0000C        ; S3
+ 210  OR       M00004        ; MAN_MODE
+ 211  AND      M00002        ; TWO_HAND
+ 212  OR       M0000D        ; S4
+ 213  AND      P00009        ; LS_CLAMP_FWD
+ 214  AND      P0000B        ; LS_TRANS_FWD
+ 215  AND      M00000        ; RUN_OK
+ 216  OUT      P00024        ; SOL_PRESS_DN
+
+; N46 비전 트리거
+ 217  LOAD     M0000F        ; S6
+ 218  AND      T0002         ; T_VIS
+ 219  OUT      P00025        ; VIS_TRIG
+
+; N47 타워램프 녹색: 운전 중
+ 220  LOAD     M00005        ; CYCLE_ON
+ 221  AND NOT  M00012        ; S9
+ 222  OR       M00006        ; HOMING
+ 223  OUT      P00026        ; TL_GREEN
+
+; N48 타워램프 황색: 대기
+ 224  LOAD     M00000        ; RUN_OK
+ 225  AND NOT  P00026        ; TL_GREEN
+ 226  OUT      P00027        ; TL_YELLOW
+
+; N49 타워램프 적색: 이상
+ 227  LOAD     M00022        ; ALM_ANY
+ 228  OUT      P00028        ; TL_RED
+
+; N50 부저: 이상 또는 NG
+ 229  LOAD     M00022        ; ALM_ANY
+ 230  OR       M00008        ; JUDGE_NG
+ 231  OUT      P00029        ; BUZZER
+
+; N51 판정 OK 램프
+ 232  LOAD     M00007        ; JUDGE_OK
+ 233  OUT      P0002A        ; PL_OK
+
+; N52 판정 NG 램프
+ 234  LOAD     M00008        ; JUDGE_NG
+ 235  OUT      P0002B        ; PL_NG
+
+; ===== 6. 생산 카운터 =====
+
+; N53 양품 카운트
+ 236  LOAD     M00007        ; JUDGE_OK
+ 237  CTU      C0000 9999    ; C_OK
+
+; N54 불량 카운트
+ 238  LOAD     M00008        ; JUDGE_NG
+ 239  CTU      C0001 9999    ; C_NG
+
+; N55 수동 모드에서 리셋 3 s 길게 누름
+ 240  LOAD     M00004        ; MAN_MODE
+ 241  AND      P00002        ; PB_RESET
+ 242  TON      T0004 30      ; T_CLR 3 s
+
+; N56 카운터 클리어
+ 243  LOAD     T0004         ; T_CLR
+ 244  RST      C0000         ; C_OK
+ 245  RST      C0001         ; C_NG
+
+ 246  END

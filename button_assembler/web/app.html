@@ -1,0 +1,786 @@
+<title>버튼 조립기 PLC 시뮬레이터</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+/* 레이아웃: 위에서부터 설비 화면 + 상태, 조작반, 타이밍 차트, 래더 모니터 순으로 쌓는 HMI 화면 */
+:root {
+  --bg: #edf0f2; --surface: #f9fafb; --surface-2: #e2e7eb; --ink: #16222b; --muted: #586874;
+  --line: #c3cdd4; --wire: #8996a0; --accent: #0a5fd0; --accent-soft: #d5e5fb; --on-accent: #ffffff;
+  --ok: #1a8a4a; --warn: #c08400; --bad: #cc2b25; --lamp-off: #cfd6db;
+  --enamel: #e8e2cf; --enamel-edge: #b5ae96; --steel: #a3afb8; --steel-dark: #5f6d78;
+  --cover: #e8772a; --part: #2c3b46; --cap: #f6f8f9; --on-body: #2f2c22;
+  --sans: "IBM Plex Sans KR", system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #10161b; --surface: #182128; --surface-2: #222d36; --ink: #e4ebf0; --muted: #93a2ad;
+    --line: #2f3c47; --wire: #5c6b77; --accent: #58a6ff; --accent-soft: #17324f; --on-accent: #06121f;
+    --ok: #3fbf74; --warn: #e6b422; --bad: #ff5d55; --lamp-off: #33404b;
+    --enamel: #b9b39f; --enamel-edge: #7f7965; --steel: #7b8994; --steel-dark: #b3bec7;
+    --cover: #f08a3c; --part: #46535e; --cap: #eef2f5; --on-body: #1d1b15;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #10161b; --surface: #182128; --surface-2: #222d36; --ink: #e4ebf0; --muted: #93a2ad;
+  --line: #2f3c47; --wire: #5c6b77; --accent: #58a6ff; --accent-soft: #17324f; --on-accent: #06121f;
+  --ok: #3fbf74; --warn: #e6b422; --bad: #ff5d55; --lamp-off: #33404b;
+  --enamel: #b9b39f; --enamel-edge: #7f7965; --steel: #7b8994; --steel-dark: #b3bec7;
+  --cover: #f08a3c; --part: #46535e; --cap: #eef2f5; --on-body: #1d1b15;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 14px; line-height: 1.5;
+  padding-block: 20px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 15px; font-weight: 600; margin: 0; }
+h3 { font-size: 13px; font-weight: 600; margin: 0; color: var(--muted); }
+p { margin: 0; }
+.mono, code { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+
+.top { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between; }
+.top .lede { color: var(--muted); max-width: 62ch; }
+.run { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+button, select { font: inherit; color: inherit; }
+.btn {
+  border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 6px 12px;
+  cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; min-height: 34px;
+}
+.btn:hover { border-color: var(--wire); }
+.btn:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.hold { touch-action: none; }
+.btn.held, .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.btn.start { background: var(--ok); border-color: var(--ok); color: var(--on-accent); font-weight: 600; padding-inline: 18px; }
+.btn.start.held { filter: brightness(0.82); background: var(--ok); }
+.btn.estop { border-color: var(--bad); color: var(--bad); font-weight: 600; }
+.btn.estop[aria-pressed="true"] { background: var(--bad); color: var(--on-accent); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+select { border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 6px 8px; min-height: 34px; }
+
+.status { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: flex; gap: 8px; align-items: baseline; padding: 6px 12px; border-radius: 6px;
+  background: var(--surface); border: 1px solid var(--line); min-width: 0;
+}
+.chip .k { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; white-space: nowrap; }
+.chip .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+.chip.alarm { border-color: var(--bad); }
+.chip.alarm .v { color: var(--bad); }
+
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+.panel > header { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+.grid-main { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.side { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+@media (max-width: 900px) { .grid-main { grid-template-columns: minmax(0, 1fr); } }
+.scroll-x { overflow-x: auto; }
+
+/* 설비 그림 */
+#machine { display: block; width: 100%; height: auto; }
+#machine text { font-family: var(--mono); font-size: 10px; fill: var(--muted); }
+#machine .t-ink { fill: var(--ink); }
+#machine .t-on { fill: var(--on-body); }
+#machine .enamel { fill: var(--enamel); stroke: var(--enamel-edge); }
+#machine .steel { fill: var(--steel); stroke: var(--steel-dark); }
+#machine .rod { fill: var(--surface-2); stroke: var(--steel-dark); }
+#machine .part { fill: var(--part); stroke: var(--ink); stroke-width: 0.6; }
+#machine .cap { fill: var(--cap); stroke: var(--part); }
+#machine .cap.bad { fill: var(--warn); }
+#machine .cover { fill: var(--cover); fill-opacity: 0.07; stroke: var(--cover); stroke-width: 1.5; stroke-dasharray: 6 4; }
+#machine .floor { stroke: var(--line); stroke-width: 2; }
+.led { fill: var(--lamp-off); stroke: var(--steel-dark); stroke-width: 0.7; }
+.led.on { fill: var(--accent); }
+.lamp { fill: var(--lamp-off); stroke: var(--steel-dark); stroke-width: 0.7; }
+.lamp.red.on { fill: var(--bad); } .lamp.yellow.on { fill: var(--warn); } .lamp.green.on { fill: var(--ok); }
+#visCone { fill: var(--accent); fill-opacity: 0; }
+#visCone.on { fill-opacity: 0.18; }
+#visBadge { font-size: 13px; font-weight: 600; }
+#crashText { fill: var(--bad); font-size: 13px; font-weight: 600; font-family: var(--sans); }
+
+/* 스텝 목록 */
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.steps li { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-size: 12px; min-width: 0; }
+.steps li b { font-family: var(--mono); font-weight: 600; margin-right: 4px; }
+.steps li.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.steps li.stalled { background: transparent; border-color: var(--bad); color: var(--bad); }
+.conds { display: flex; flex-wrap: wrap; gap: 6px; }
+.cond { font-family: var(--mono); font-size: 11px; padding: 3px 7px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+.cond.on { border-color: var(--ok); color: var(--ok); }
+.diag { font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.diag .code { font-family: var(--mono); font-weight: 600; color: var(--bad); }
+.diag ol { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.log { list-style: none; margin: 0; padding: 0; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+.log li { display: flex; gap: 10px; }
+.log time { font-family: var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.log .alarm, .log .crash { color: var(--bad); }
+
+/* 조작반 */
+.ops { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px 28px; }
+.ops section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.faults { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.faults label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.faults input { margin-top: 3px; accent-color: var(--bad); }
+.air { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.air input[type="range"] { width: 100%; accent-color: var(--accent); }
+.air .calc { font-family: var(--mono); font-size: 12px; }
+.air .calc.bad { color: var(--bad); }
+
+/* 타이밍 차트 */
+#chart { display: block; width: 100%; height: 300px; }
+
+/* 래더 */
+.ladder-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface); padding: 6px 12px; cursor: pointer; min-height: 34px; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.sec-title { margin: 18px 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 14px; }
+.rung { padding: 8px 0 2px; border-bottom: 1px dashed var(--line); }
+.rung .cap-line { display: flex; gap: 10px; align-items: baseline; font-size: 12.5px; }
+.rung .no { font-family: var(--mono); color: var(--muted); flex: none; }
+.rung svg { display: block; }
+.rung .w { stroke: var(--wire); stroke-width: 1.4; fill: none; }
+.rung .w.on { stroke: var(--accent); stroke-width: 2.6; }
+.rung .bar { stroke: var(--ink); stroke-width: 1.6; fill: none; }
+.rung .fillbox { fill: transparent; }
+.rung .ct.on .fillbox { fill: var(--accent); }
+.rung .ct.on .bar { stroke: var(--accent); }
+.rung .ct.on .bar.sl { stroke: var(--on-accent); }
+.rung text { font-family: var(--mono); font-size: 10px; fill: var(--ink); }
+.rung text.a { fill: var(--muted); font-size: 9.5px; }
+.rung .coil { fill: var(--surface); stroke: var(--ink); stroke-width: 1.3; }
+.rung .o.on .coil { fill: var(--accent); stroke: var(--accent); }
+.rung .o.on text.in { fill: var(--on-accent); }
+.rung text.live { fill: var(--accent); font-weight: 600; }
+
+details { border-top: 1px solid var(--line); padding-top: 10px; }
+details + details { margin-top: 10px; }
+summary { cursor: pointer; font-weight: 600; }
+table { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+th, td { text-align: left; padding: 4px 10px 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+td.mono { white-space: nowrap; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--lamp-off); border: 1px solid var(--wire); }
+.dot.on { background: var(--accent); border-color: var(--accent); }
+pre { font-family: var(--mono); font-size: 12px; line-height: 1.45; margin: 10px 0 0; padding: 12px; background: var(--surface-2); border-radius: 6px; overflow-x: auto; max-height: 420px; }
+.note { font-size: 12.5px; color: var(--muted); max-width: 80ch; }
+</style>
+
+<div class="page">
+  <div class="top">
+    <div>
+      <h1>버튼 조립기 PLC 시뮬레이터</h1>
+      <p class="lede">아래 래더 프로그램을 10 ms 스캔으로 그대로 실행해 공압 3축 조립기를 움직입니다. 고장을 넣으면 어느 스텝에서 멈추는지, 어떤 접점에서 전류가 끊기는지 볼 수 있습니다.</p>
+    </div>
+    <div class="run">
+      <button class="btn primary" id="btnRun" type="button">일시정지</button>
+      <button class="btn" id="btnScan" type="button" title="정지 상태에서 한 스캔(10 ms)만 실행">1 스캔</button>
+      <label class="muted" for="selSpeed">속도</label>
+      <select id="selSpeed">
+        <option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+      </select>
+      <button class="btn" id="btnResetSim" type="button">처음부터</button>
+    </div>
+  </div>
+
+  <div class="status" id="status">
+    <div class="chip"><span class="k">모드</span><span class="v" id="stMode">자동</span></div>
+    <div class="chip"><span class="k">스텝 D0</span><span class="v" id="stStep">대기</span></div>
+    <div class="chip" id="chipAlm"><span class="k">이상 D1</span><span class="v" id="stAlm">0</span></div>
+    <div class="chip"><span class="k">양품 C0</span><span class="v" id="stOk">0</span></div>
+    <div class="chip"><span class="k">불량 C1</span><span class="v" id="stNg">0</span></div>
+    <div class="chip"><span class="k">사이클 타임</span><span class="v" id="stCt">– s</span></div>
+    <div class="chip"><span class="k">경과</span><span class="v" id="stT">0.00 s</span></div>
+  </div>
+
+  <div class="grid-main">
+    <div class="panel">
+      <header><h2>설비</h2><span class="muted" id="opState"></span></header>
+      <div class="scroll-x">
+        <svg id="machine" viewBox="0 0 720 380" role="img" aria-label="버튼 조립기 측면도: 이송 실린더가 지그를 가압 위치로 옮기고 가압 실린더가 버튼을 압입한다">
+          <line class="floor" x1="20" y1="366" x2="700" y2="366"/>
+          <!-- 프레임 -->
+          <rect class="enamel" x="40" y="290" width="640" height="60" rx="2"/>
+          <rect class="enamel" x="60" y="350" width="16" height="16"/><rect class="enamel" x="644" y="350" width="16" height="16"/>
+          <rect class="steel" x="150" y="278" width="470" height="12"/>
+          <text class="t-on" x="240" y="304" text-anchor="middle">투입 위치</text>
+          <text class="t-on" x="500" y="304" text-anchor="middle">가압 위치</text>
+          <!-- 밸브 매니폴드 -->
+          <rect class="steel" x="56" y="314" width="250" height="28" rx="2"/>
+          <g id="valves"></g>
+          <text class="t-on" x="330" y="326" id="airText">P = 0.50 MPa</text>
+          <circle class="led" data-led="PS_AIR" cx="336" cy="336" r="4"/><text class="t-on" x="344" y="339" data-addr="PS_AIR">X6</text>
+          <!-- 이송 실린더 CY2 -->
+          <rect class="steel" x="46" y="250" width="104" height="22" rx="2"/>
+          <text class="t-on" x="98" y="265" text-anchor="middle">CY2 이송</text>
+          <rect class="rod" id="transRod" x="150" y="258" width="40" height="6"/>
+          <circle class="led" data-led="LS_TRANS_BWD" cx="58" cy="244" r="4"/><text x="58" y="236" text-anchor="middle" data-addr="LS_TRANS_BWD">X14</text>
+          <circle class="led" data-led="LS_TRANS_FWD" cx="138" cy="244" r="4"/><text x="138" y="236" text-anchor="middle" data-addr="LS_TRANS_FWD">X13</text>
+          <!-- 가압부 -->
+          <rect class="cover" x="428" y="62" width="164" height="228" rx="4"/>
+          <text x="436" y="76" style="fill: var(--cover)">안전 커버</text>
+          <rect class="enamel" x="560" y="84" width="20" height="206"/>
+          <rect class="enamel" x="440" y="84" width="140" height="14"/>
+          <rect class="steel" x="478" y="98" width="44" height="54" rx="2"/>
+          <text class="t-on" x="500" y="128" text-anchor="middle">CY3</text>
+          <circle class="led" data-led="LS_PRESS_UP" cx="530" cy="106" r="4"/><text x="538" y="109" data-addr="LS_PRESS_UP">X16</text>
+          <circle class="led" data-led="LS_PRESS_DN" cx="530" cy="144" r="4"/><text x="538" y="147" data-addr="LS_PRESS_DN">X15</text>
+          <rect class="rod" id="pressRod" x="496" y="152" width="8" height="10"/>
+          <rect class="steel" id="punch" x="486" y="162" width="28" height="12" rx="1"/>
+          <!-- 비전 -->
+          <polygon id="visCone" points="447,152 484,210 516,210"/>
+          <g transform="rotate(32 440 140)"><rect class="steel" x="426" y="128" width="30" height="20" rx="2"/><rect class="rod" x="436" y="148" width="10" height="6"/></g>
+          <text x="398" y="122">비전</text>
+          <circle class="led" data-led="VIS_TRIG" cx="402" cy="134" r="4"/><text x="372" y="137" data-addr="VIS_TRIG">Y5</text>
+          <text id="visBadge" x="398" y="160"></text>
+          <!-- 타워램프 -->
+          <rect class="steel" x="568" y="66" width="4" height="18"/>
+          <rect class="lamp red" data-led="TL_RED" x="561" y="18" width="18" height="16" rx="2"/>
+          <rect class="lamp yellow" data-led="TL_YELLOW" x="561" y="34" width="18" height="16" rx="2"/>
+          <rect class="lamp green" data-led="TL_GREEN" x="561" y="50" width="18" height="16" rx="2"/>
+          <!-- 지그 (이송되는 부분) -->
+          <g id="nest">
+            <rect class="steel" x="190" y="240" width="100" height="38" rx="2"/>
+            <rect class="steel" x="190" y="218" width="16" height="22"/>
+            <rect class="rod" id="clampFinger" x="206" y="223" width="9" height="9"/>
+            <text class="t-ink" x="198" y="212" text-anchor="middle">CY1</text>
+            <circle class="led" data-led="LS_CLAMP_BWD" cx="198" cy="252" r="3.5"/><circle class="led" data-led="LS_CLAMP_FWD" cx="210" cy="252" r="3.5"/>
+            <text class="t-on" x="204" y="268" text-anchor="middle" style="font-size: 8.5px"><tspan data-addr="LS_CLAMP_BWD">X12</tspan>·<tspan data-addr="LS_CLAMP_FWD">X11</tspan></text>
+            <circle class="led" data-led="PH_HOUSING" cx="262" cy="252" r="3.5"/><circle class="led" data-led="PH_BUTTON" cx="274" cy="252" r="3.5"/>
+            <text class="t-on" x="268" y="268" text-anchor="middle" style="font-size: 8.5px"><tspan data-addr="PH_HOUSING">X7</tspan>·<tspan data-addr="PH_BUTTON">X10</tspan></text>
+            <g id="housingPart"><rect class="part" x="222" y="214" width="46" height="26" rx="2"/></g>
+            <rect class="cap" id="buttonPart" x="233" y="200" width="24" height="16" rx="3"/>
+          </g>
+          <text id="crashText" x="360" y="30" text-anchor="middle"></text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="panel">
+        <header><h2>자동 시퀀스</h2></header>
+        <ol class="steps" id="steps"></ol>
+        <h3 style="margin: 12px 0 6px">기동 조건 (S1 렁)</h3>
+        <div class="conds" id="conds"></div>
+      </div>
+      <div class="panel">
+        <header><h2>진단</h2></header>
+        <div class="diag" id="diag"></div>
+        <h3 style="margin: 12px 0 6px">최근 이벤트</h3>
+        <ul class="log" id="log"></ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <header><h2>조작반</h2><span class="muted">누르고 있는 동안만 ON 인 버튼은 길게 누르세요</span></header>
+    <div class="ops">
+      <section>
+        <h3>운전</h3>
+        <div class="row">
+          <button class="btn" id="btnAutoOp" type="button" aria-pressed="true">작업자 자동</button>
+          <button class="btn" id="btnMode" type="button" aria-pressed="true">자동 모드 X5</button>
+          <button class="btn estop" id="btnEmg" type="button" aria-pressed="false">비상정지 X4</button>
+        </div>
+        <div class="row">
+          <button class="btn start hold" type="button" data-hold="PB_START_L,PB_START_R">양수 기동 X0+X1</button>
+          <button class="btn hold" type="button" data-hold="PB_START_L">좌 X0</button>
+          <button class="btn hold" type="button" data-hold="PB_START_R">우 X1</button>
+        </div>
+        <div class="row">
+          <button class="btn hold" type="button" data-hold="PB_RESET">리셋 X2</button>
+          <button class="btn hold" type="button" data-hold="PB_HOME">원점복귀 X3</button>
+        </div>
+        <div class="row">
+          <button class="btn" id="btnLoad" type="button">부품 투입</button>
+          <button class="btn" id="btnLoadBad" type="button">불량품 투입</button>
+          <button class="btn" id="btnUnload" type="button">취출</button>
+        </div>
+      </section>
+      <section>
+        <h3>수동 조작 (수동 모드에서만)</h3>
+        <div class="row">
+          <button class="btn hold" type="button" data-hold="PB_MAN_CLAMP_FWD">클램프 전진 X21</button>
+          <button class="btn hold" type="button" data-hold="PB_MAN_CLAMP_BWD">클램프 후진 X22</button>
+        </div>
+        <div class="row">
+          <button class="btn hold" type="button" data-hold="PB_MAN_TRANS_FWD">이송 전진 X23</button>
+          <button class="btn hold" type="button" data-hold="PB_MAN_TRANS_BWD">이송 후진 X24</button>
+        </div>
+        <p class="note">수동 가압은 클램프 전진단 + 이송 전진단에서 양수 기동 버튼을 누르는 동안만 내려갑니다.</p>
+        <div class="air">
+          <label for="rngAir">공급 압력 P = <b class="mono" id="airVal">0.50</b> MPa</label>
+          <input type="range" id="rngAir" min="0.10" max="0.70" step="0.01" value="0.50">
+          <div class="calc" id="airCalc"></div>
+        </div>
+      </section>
+      <section>
+        <h3>고장 주입</h3>
+        <div class="faults" id="faults"></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="panel">
+    <header><h2>타이밍 차트</h2><span class="muted">최근 12 s</span></header>
+    <canvas id="chart"></canvas>
+  </div>
+
+  <div class="panel">
+    <header>
+      <h2>래더 모니터</h2>
+      <div class="ladder-tools">
+        <span class="muted">주소 표기</span>
+        <div class="seg" role="group" aria-label="주소 표기">
+          <button type="button" id="dlMelsec" aria-pressed="true">MELSEC-FX</button>
+          <button type="button" id="dlLs" aria-pressed="false">LS XGB</button>
+        </div>
+      </div>
+    </header>
+    <p class="note">파란 선은 전류가 흐르는 구간, 파랗게 채워진 접점은 도통 상태입니다. 타이머 설정값 K 는 100 ms 단위입니다.</p>
+    <div class="scroll-x" id="ladder"></div>
+    <details style="margin-top: 16px">
+      <summary>디바이스 할당표</summary>
+      <div class="scroll-x"><table id="devTable"></table></div>
+    </details>
+    <details>
+      <summary>니모닉 리스트 <span class="muted" id="ilName"></span></summary>
+      <pre id="ilText"></pre>
+    </details>
+  </div>
+
+  <p class="note">I/O 번호, 실린더 치수, 시간 설정은 실제 설비 도면이 아니라 가정한 값입니다. 실제 PLC 에 넣기 전에 배선·기종·안전 회로(비상정지, 양수 조작은 안전 릴레이로 구성)를 실물과 대조해야 합니다.</p>
+</div>
+
+<script>
+/*__CORE__*/
+</script>
+<script>
+(function () {
+  "use strict";
+  const PROG = /*__PROGRAM__*/null;
+  const { Sim, diagnose, pressThrust } = SimCore;
+  const M = PROG.meta;
+  const DEV = {};
+  PROG.devices.forEach((d) => (DEV[d.sym] = d));
+  const $ = (id) => document.getElementById(id);
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = (tag, attrs, parent, text) => {
+    const el = document.createElementNS(NS, tag);
+    for (const k in attrs) el.setAttribute(k, attrs[k]);
+    if (text !== undefined) el.textContent = text;
+    if (parent) parent.appendChild(el);
+    return el;
+  };
+  const html = (tag, cls, parent, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    if (parent) parent.appendChild(el);
+    return el;
+  };
+
+  let sim = new Sim(PROG, { operator: true });
+  let dialect = "melsec";
+  const addr = (sym) => (dialect === "ls" ? DEV[sym].ls : DEV[sym].addr);
+  const bit = (sym) => (sym in sim.plc.bit ? sim.plc.bit[sym] : false);
+
+  // 값이 바뀔 때만 DOM 을 건드리는 갱신 목록
+  const watchers = [];
+  const watchClass = (el, cls, fn) => watchers.push({ fn, last: undefined, apply: (v) => el.classList.toggle(cls, !!v) });
+  const watchText = (el, fn) => watchers.push({ fn, last: undefined, apply: (v) => (el.textContent = v) });
+  const addrEls = []; // 주소 표기 전환 대상
+
+  // ------------------------------------------------------------ 설비 그림
+  document.querySelectorAll("#machine [data-led]").forEach((el) => watchClass(el, "on", () => bit(el.dataset.led)));
+  document.querySelectorAll("#machine [data-addr]").forEach((el) => addrEls.push({ el, text: () => addr(el.dataset.addr) }));
+  ["SOL_CLAMP_FWD", "SOL_CLAMP_BWD", "SOL_TRANS_FWD", "SOL_TRANS_BWD", "SOL_PRESS_DN"].forEach((s, k) => {
+    const x = 74 + k * 48;
+    const led = svg("circle", { class: "led", cx: x, cy: 328, r: 5 }, $("valves"));
+    watchClass(led, "on", () => bit(s));
+    const t = svg("text", { x: x + 9, y: 331, class: "t-on" }, $("valves"));
+    addrEls.push({ el: t, text: () => addr(s) });
+  });
+
+  function drawMachine() {
+    const pl = sim.plant;
+    const tx = (pl.trans.x / pl.trans.stroke) * 260;
+    $("nest").setAttribute("transform", `translate(${tx.toFixed(1)} 0)`);
+    $("transRod").setAttribute("width", (40 + tx).toFixed(1));
+    $("clampFinger").setAttribute("x", (206 + (pl.clamp.x / pl.clamp.stroke) * 7).toFixed(1));
+    const py = (pl.press.x / pl.press.stroke) * 32;
+    $("pressRod").setAttribute("height", (10 + py).toFixed(1));
+    $("punch").setAttribute("y", (162 + py).toFixed(1));
+    $("housingPart").style.visibility = pl.housing ? "visible" : "hidden";
+    const cap = $("buttonPart");
+    cap.style.visibility = pl.button ? "visible" : "hidden";
+    const atPress = pl.trans.x >= pl.trans.stroke - 1;
+    const pushed = atPress ? Math.max(0, 174 + py - 200) : 0; // 펀치 바닥이 버튼 윗면보다 내려간 만큼
+    cap.setAttribute("y", (200 + (pl.assembled ? 6 : pushed)).toFixed(1));
+    cap.classList.toggle("bad", pl.defect);
+  }
+  watchClass($("visCone"), "on", () => bit("VIS_TRIG"));
+  watchText($("visBadge"), () => (bit("VIS_OK") ? "OK" : bit("VIS_NG") ? "NG" : ""));
+  watchers.push({ fn: () => (bit("VIS_NG") ? "var(--bad)" : "var(--ok)"), last: undefined, apply: (v) => ($("visBadge").style.fill = v) });
+  watchText($("crashText"), () => (sim.plant.crash ? "충돌: " + sim.plant.crash : ""));
+  watchText($("airText"), () => "P = " + sim.plant.pr.P.toFixed(2) + " MPa");
+  const OP_STATE = { idle: "부품 투입 준비", press: "기동 버튼 누름", hold: "양수 버튼 유지", wait: "사이클 대기",
+    ack: "NG 확인", unload: "제품 취출", alarm: "이상 대기", blocked: "기동 안 됨, 재시도 대기" };
+  watchText($("opState"), () => (sim.op.enabled ? "작업자: " + OP_STATE[sim.op.state] : "작업자: 직접 조작"));
+
+  // ------------------------------------------------------------ 상태 표시
+  watchText($("stMode"), () => (bit("SS_AUTO") ? "자동" : "수동"));
+  watchText($("stStep"), () => M.STEP_NAMES[sim.plc.word.D_STEP] || String(sim.plc.word.D_STEP));
+  watchText($("stAlm"), () => String(sim.plc.word.D_ALM));
+  watchClass($("chipAlm"), "alarm", () => bit("ALM_ANY"));
+  watchText($("stOk"), () => String(sim.plc.cnt.C_OK));
+  watchText($("stNg"), () => String(sim.plc.cnt.C_NG));
+  watchText($("stCt"), () => (sim.cycleTimes.length ? sim.cycleTimes[sim.cycleTimes.length - 1].toFixed(2) + " s" : "– s"));
+  watchText($("stT"), () => (sim.tMs / 1000).toFixed(2) + " s");
+
+  for (let n = 1; n <= 9; n++) {
+    const li = html("li", "", $("steps"));
+    html("b", "", li, "S" + n);
+    li.appendChild(document.createTextNode(M.STEP_NAMES[n].slice(3)));
+    watchClass(li, "on", () => bit("S" + n));
+    watchClass(li, "stalled", () => bit("ALM_STEP") && sim.plc.word.D_ALM === n);
+  }
+  const startRung = PROG.rungs.find((r) => r.outs.some((o) => o.op === "SET" && o.sym === "S1"));
+  (function leaves(e) {
+    if (e.t !== "c") return e.i.forEach(leaves);
+    const el = html("span", "cond", $("conds"), e.m === "NC" ? e.s + " OFF" : e.s);
+    watchClass(el, "on", () => bit(e.s) !== (e.m === "NC"));
+  })(startRung.expr);
+
+  let diagKey = null;
+  function drawDiag() {
+    const al = sim.alarm;
+    const key = al ? "a" + al.tMs : sim.plant.crash ? "c" : "ok";
+    if (key === diagKey) return;
+    diagKey = key;
+    const box = $("diag");
+    box.textContent = "";
+    if (!al) {
+      html("p", "muted", box, sim.plant.crash ? "인터록이 막지 못한 충돌이 발생했습니다." :
+        "이상 없음. 고장을 주입하면 멈춘 스텝과 점검 순서가 여기에 나옵니다.");
+      return;
+    }
+    html("p", "code", box, `이상 코드 D1 = ${al.code}  (t = ${(al.tMs / 1000).toFixed(2)} s)`);
+    const ol = html("ol", "", box);
+    diagnose(PROG, al.code, al.snap).forEach((line) => html("li", "", ol, line));
+    html("p", "muted", box, "복구: 원인 제거(고장 주입 해제) → 리셋 X2 → 원점복귀 X3");
+  }
+  let logLen = -1, logLast = null;
+  function drawLog() {
+    const evs = sim.events;
+    const last = evs[evs.length - 1];
+    if (evs.length === logLen && last === logLast) return;
+    logLen = evs.length; logLast = last;
+    const ul = $("log");
+    ul.textContent = "";
+    evs.slice(-7).reverse().forEach((e) => {
+      const li = html("li", e.kind, ul);
+      html("time", "", li, (e.t / 1000).toFixed(2));
+      html("span", "", li, e.text);
+    });
+  }
+
+  // ------------------------------------------------------------ 조작반
+  document.querySelectorAll("[data-hold]").forEach((btn) => {
+    const syms = btn.dataset.hold.split(",");
+    const set = (v) => { syms.forEach((s) => (sim.op.inputs[s] = v)); btn.classList.toggle("held", v); };
+    btn.addEventListener("pointerdown", (e) => { try { btn.setPointerCapture(e.pointerId); } catch (_) {} set(true); });
+    ["pointerup", "pointercancel", "lostpointercapture", "blur"].forEach((n) => btn.addEventListener(n, () => set(false)));
+    btn.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); set(true); } });
+    btn.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") set(false); });
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  });
+  const toggle = (btn, fn) => btn.addEventListener("click", () => {
+    const v = btn.getAttribute("aria-pressed") !== "true";
+    btn.setAttribute("aria-pressed", String(v));
+    fn(v);
+  });
+  toggle($("btnAutoOp"), (v) => {
+    sim.op.enabled = v;
+    sim.op.inputs.PB_START_L = sim.op.inputs.PB_START_R = sim.op.inputs.PB_RESET = false;
+    sim.op.to("idle");
+  });
+  toggle($("btnMode"), (v) => (sim.op.inputs.SS_AUTO = v));
+  toggle($("btnEmg"), (v) => (sim.op.inputs.EMG_OK = !v));
+  $("btnLoad").addEventListener("click", () => { if (!sim.plant.housing && sim.plant.atOrigin()) sim.plant.load(!sim.plant.faults.has("no_button"), false); });
+  $("btnLoadBad").addEventListener("click", () => { if (!sim.plant.housing && sim.plant.atOrigin()) sim.plant.load(true, true); });
+  $("btnUnload").addEventListener("click", () => { if (sim.plant.atOrigin()) sim.plant.unload(); });
+
+  Object.keys(M.FAULTS).forEach((f) => {
+    const label = html("label", "", $("faults"));
+    const cb = html("input", "", label);
+    cb.type = "checkbox"; cb.id = "fault_" + f;
+    cb.addEventListener("change", () => (cb.checked ? sim.plant.faults.add(f) : sim.plant.faults.delete(f)));
+    html("span", "", label, M.FAULTS[f]);
+  });
+  function airUpdate() {
+    const pr = sim.plant.pr;
+    pr.P = parseFloat($("rngAir").value);
+    $("airVal").textContent = pr.P.toFixed(2);
+    const F = pressThrust(pr), calc = $("airCalc");
+    const lowSw = pr.P < pr.P_switch, weak = F < pr.F_req;
+    calc.textContent = `F = η·P·π·D²/4 = ${pr.eta}×${pr.P.toFixed(2)}×π×${pr.D_press}²/4 = ${F.toFixed(0)} N` +
+      (weak ? ` < F_req ${pr.F_req} N (압입 불가)` : ` ≥ F_req ${pr.F_req} N`) +
+      (lowSw ? ` · 압력 스위치 ${pr.P_switch} MPa 미만` : "");
+    calc.classList.toggle("bad", lowSw || weak);
+  }
+  $("rngAir").addEventListener("input", airUpdate);
+
+  // ------------------------------------------------------------ 래더
+  const CW = 106, RH = 48, WY = 36, OUTW = 250, OH = 26;
+  const size = (e) => {
+    if (e.t === "c") return (e.sz = { w: 1, h: 1 });
+    const s = e.i.map(size);
+    return (e.sz = e.t === "and"
+      ? { w: s.reduce((a, b) => a + b.w, 0), h: Math.max(...s.map((b) => b.h)) }
+      : { w: Math.max(...s.map((b) => b.w)), h: s.reduce((a, b) => a + b.h, 0) });
+  };
+  PROG.rungs.forEach((r) => size(r.expr));
+  const COLS = Math.max(...PROG.rungs.map((r) => r.expr.sz.w));
+  const X0 = 14, XOUT = X0 + COLS * CW + 24;
+
+  // 전류 흐름: pout 을 아래에서 위로 구한 뒤 좌/우 절점 상태(nin, nout)를 나눠 준다.
+  function flow(e, pin) {
+    if (e.t === "c") return (e.pout = pin && e.v);
+    if (e.t === "and") { let p = pin; for (const x of e.i) p = flow(x, p); return (e.pout = p); }
+    let any = false;
+    for (const x of e.i) any = flow(x, pin) || any;
+    return (e.pout = any);
+  }
+  function nodes(e, nin, nout) {
+    e.nin = nin; e.nout = nout;
+    if (e.t === "and") {
+      let left = nin;
+      e.i.forEach((x, k) => { const right = k === e.i.length - 1 ? nout : x.pout; nodes(x, left, right); left = right; });
+    } else if (e.t === "or") e.i.forEach((x) => nodes(x, nin, nout));
+  }
+
+  function drawExpr(e, g, cx, cy) {
+    const x = X0 + cx * CW, y = cy * RH + WY;
+    if (e.t === "c") {
+      const mid = x + CW / 2;
+      watchClass(svg("line", { class: "w", x1: x, y1: y, x2: mid - 7, y2: y }, g), "on", () => e.nin);
+      watchClass(svg("line", { class: "w", x1: mid + 7, y1: y, x2: x + CW, y2: y }, g), "on", () => e.nout);
+      const ct = svg("g", { class: "ct" }, g);
+      svg("rect", { class: "fillbox", x: mid - 6, y: y - 7, width: 12, height: 14 }, ct);
+      svg("line", { class: "bar", x1: mid - 7, y1: y - 8, x2: mid - 7, y2: y + 8 }, ct);
+      svg("line", { class: "bar", x1: mid + 7, y1: y - 8, x2: mid + 7, y2: y + 8 }, ct);
+      if (e.m === "NC") svg("line", { class: "bar sl", x1: mid - 5, y1: y + 7, x2: mid + 5, y2: y - 7 }, ct);
+      if (e.m === "RE") svg("path", { class: "bar sl", d: `M${mid} ${y + 6}V${y - 6}M${mid - 3.5} ${y - 2}L${mid} ${y - 6}L${mid + 3.5} ${y - 2}` }, ct);
+      // 접점은 디바이스 상태 기준으로 칠한다 (펄스 접점은 연산 결과 기준)
+      watchClass(ct, "on", () => (e.m === "RE" ? e.v : bit(e.s) !== (e.m === "NC")));
+      svg("text", { x: mid, y: y - 23, "text-anchor": "middle" }, g, e.s);
+      const at = svg("text", { class: "a", x: mid, y: y - 12, "text-anchor": "middle" }, g);
+      addrEls.push({ el: at, text: () => addr(e.s) });
+      return;
+    }
+    if (e.t === "and") {
+      let c = cx;
+      e.i.forEach((it) => { drawExpr(it, g, c, cy); c += it.sz.w; });
+      return;
+    }
+    let r = cy;
+    const xr = X0 + (cx + e.sz.w) * CW;
+    e.i.forEach((it, k) => {
+      drawExpr(it, g, cx, r);
+      const yy = r * RH + WY;
+      if (it.sz.w < e.sz.w)
+        watchClass(svg("line", { class: "w", x1: X0 + (cx + it.sz.w) * CW, y1: yy, x2: xr, y2: yy }, g), "on", () => e.nout);
+      if (k > 0) {
+        watchClass(svg("line", { class: "w", x1: x, y1: y, x2: x, y2: yy }, g), "on", () => e.nin);
+        watchClass(svg("line", { class: "w", x1: xr, y1: y, x2: xr, y2: yy }, g), "on", () => e.nout);
+      }
+      r += it.sz.h;
+    });
+  }
+
+  function outLabel(o) {
+    if (o.op === "OUT") return addr(o.sym);
+    if (o.op === "SET" || o.op === "RST") return o.op + " " + addr(o.sym);
+    if (o.op === "TON" || o.op === "CTU") return addr(o.sym) + " K" + o.k;
+    return "MOV " + (typeof o.k === "string" ? addr(o.k) : "K" + o.k) + " " + addr(o.sym);
+  }
+  function drawOut(o, g, k, rung) {
+    const y = WY + k * OH, round = o.op === "OUT" || o.op === "TON" || o.op === "CTU";
+    const og = svg("g", { class: "o" }, g);
+    svg("rect", { class: "coil", x: XOUT + 12, y: y - 10, width: 92, height: 20, rx: round ? 10 : 2 }, og);
+    const t = svg("text", { class: "in", x: XOUT + 58, y: y + 3.5, "text-anchor": "middle" }, og);
+    addrEls.push({ el: t, text: () => outLabel(o) });
+    svg("text", { x: XOUT + 110, y: y + 3.5 }, g, o.sym);
+    const live = svg("text", { class: "live", x: XOUT + 110 + o.sym.length * 6.1 + 8, y: y + 3.5 }, g);
+    const i = PROG.rungs.indexOf(rung);
+    if (o.op === "OUT") watchClass(og, "on", () => bit(o.sym));
+    else watchClass(og, "on", () => sim.plc.rungOn[i]);
+    if (o.op === "TON") watchText(live, () => (sim.plc.acc[o.sym] ? (sim.plc.acc[o.sym] / 1000).toFixed(1) + " / " + (o.k / 10).toFixed(1) + " s" : ""));
+    if (o.op === "CTU") watchText(live, () => "= " + sim.plc.cnt[o.sym]);
+    if (o.op === "MOV") watchText(live, () => "= " + sim.plc.word[o.sym]);
+  }
+
+  (function buildLadder() {
+    const root = $("ladder");
+    let sec = null;
+    PROG.rungs.forEach((r, i) => {
+      if (r.section !== sec) { sec = r.section; html("h3", "sec-title", root, sec); }
+      const div = html("div", "rung", root);
+      const cap = html("div", "cap-line", div);
+      html("span", "no", cap, "N" + String(i + 1).padStart(2, "0"));
+      html("span", "", cap, r.comment);
+      const h = Math.max(r.expr.sz.h * RH, WY + (r.outs.length - 1) * OH + 14) + 6;
+      const g = svg("svg", { width: XOUT + OUTW, height: h, viewBox: `0 0 ${XOUT + OUTW} ${h}` }, div);
+      svg("line", { class: "w on", x1: X0, y1: 4, x2: X0, y2: h - 4 }, g);
+      drawExpr(r.expr, g, 0, 0);
+      const xe = X0 + r.expr.sz.w * CW, on = () => sim.plc.rungOn[i];
+      watchClass(svg("line", { class: "w", x1: xe, y1: WY, x2: XOUT + 12, y2: WY }, g), "on", on);
+      r.outs.forEach((o, k) => {
+        if (k > 0) watchClass(svg("path", { class: "w", d: `M${XOUT} ${WY + (k - 1) * OH}V${WY + k * OH}H${XOUT + 12}` }, g), "on", on);
+        drawOut(o, g, k, r);
+      });
+    });
+  })();
+
+  // 디바이스 표
+  (function buildTable() {
+    const t = $("devTable");
+    const head = html("tr", "", t);
+    ["", "MELSEC-FX", "LS XGB", "심볼", "설명"].forEach((h) => html("th", "", head, h));
+    PROG.devices.forEach((d) => {
+      const tr = html("tr", "", t);
+      const dot = html("span", "dot", html("td", "", tr));
+      if (d.kind === "D") { dot.remove(); }
+      else watchClass(dot, "on", () => bit(d.sym));
+      html("td", "mono", tr, d.addr); html("td", "mono", tr, d.ls); html("td", "mono", tr, d.sym); html("td", "", tr, d.comment);
+    });
+  })();
+
+  function setDialect(d) {
+    dialect = d;
+    $("dlMelsec").setAttribute("aria-pressed", String(d === "melsec"));
+    $("dlLs").setAttribute("aria-pressed", String(d === "ls"));
+    addrEls.forEach((a) => (a.el.textContent = a.text()));
+    $("ilText").textContent = d === "ls" ? PROG.il_ls : PROG.il_melsec;
+    $("ilName").textContent = d === "ls" ? "LS XGB" : "MELSEC-FX";
+  }
+  $("dlMelsec").addEventListener("click", () => setDialect("melsec"));
+  $("dlLs").addEventListener("click", () => setDialect("ls"));
+
+  // ------------------------------------------------------------ 타이밍 차트
+  const CH = [
+    ["TWO_HAND", "양수 조작"], ["SOL_CLAMP_FWD", "클램프 전진"], ["LS_CLAMP_FWD", "클램프 전진단"],
+    ["SOL_TRANS_FWD", "이송 전진"], ["LS_TRANS_FWD", "이송 전진단"], ["SOL_PRESS_DN", "가압 하강"],
+    ["LS_PRESS_DN", "가압 하강단"], ["LS_PRESS_UP", "가압 상승단"], ["VIS_TRIG", "비전 트리거"],
+    ["VIS_OK", "판정 OK"], ["VIS_NG", "판정 NG"], ["SOL_TRANS_BWD", "이송 후진"],
+    ["LS_TRANS_BWD", "이송 후진단"], ["SOL_CLAMP_BWD", "클램프 후진"], ["LS_CLAMP_BWD", "클램프 후진단"],
+    ["ALM_ANY", "이상"],
+  ];
+  const SPAN_MS = 12000, SAMPLE_MS = 20;
+  let trace = [];
+  function sample() {
+    if (sim.tMs % SAMPLE_MS) return;
+    let m = 0;
+    CH.forEach(([s], k) => { if (bit(s)) m |= 1 << k; });
+    trace.push(m);
+    if (trace.length > SPAN_MS / SAMPLE_MS) trace.shift();
+  }
+  const canvas = $("chart"), ctx = canvas.getContext("2d");
+  let css = {}, cssAge = 99;
+  function drawChart() {
+    if (++cssAge > 30) {
+      const cs = getComputedStyle(document.documentElement);
+      ["--ink", "--muted", "--line", "--accent", "--bad", "--mono", "--sans"].forEach((k) => (css[k] = cs.getPropertyValue(k).trim()));
+      cssAge = 0;
+    }
+    const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const narrow = W < 520, LX = narrow ? 46 : 132, rowH = (H - 16) / CH.length, n = SPAN_MS / SAMPLE_MS;
+    const xs = (W - LX - 4) / n, off = n - trace.length;
+    const fMono = "10px " + css["--mono"], fSans = "11px " + css["--sans"];
+    ctx.font = fMono;
+    ctx.textBaseline = "middle";
+    // 1 s 눈금
+    ctx.strokeStyle = css["--line"]; ctx.lineWidth = 1; ctx.fillStyle = css["--muted"];
+    const tNow = sim.tMs / 1000;
+    for (let s = Math.ceil(tNow - SPAN_MS / 1000); s <= tNow; s++) {
+      if (s < 0) continue;
+      const x = LX + (n - (tNow - s) * (1000 / SAMPLE_MS)) * xs;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H - 14); ctx.stroke();
+      ctx.textAlign = "center"; ctx.fillText(s + " s", x, H - 6);
+    }
+    CH.forEach(([sym, label], k) => {
+      const y0 = k * rowH + rowH - 4, y1 = k * rowH + 4;
+      ctx.textAlign = "left"; ctx.fillStyle = css["--ink"];
+      ctx.font = fMono; ctx.fillText(addr(sym), 0, k * rowH + rowH / 2);
+      if (!narrow) { ctx.font = fSans; ctx.fillText(label, 50, k * rowH + rowH / 2); }
+      ctx.strokeStyle = sym === "ALM_ANY" ? css["--bad"] : css["--accent"]; ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      let prev = null;
+      for (let j = 0; j < trace.length; j++) {
+        const v = (trace[j] >> k) & 1, x = LX + (off + j) * xs, y = v ? y1 : y0;
+        if (prev === null) ctx.moveTo(x, y);
+        else { if (v !== prev) ctx.lineTo(x, v ? y1 : y0); }
+        ctx.lineTo(x + xs, y);
+        prev = v;
+      }
+      ctx.stroke();
+    });
+  }
+
+  // ------------------------------------------------------------ 실행 루프
+  let running = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let speed = 1, accMs = 0, lastNow = performance.now();
+  function setRunning(v) { running = v; $("btnRun").textContent = v ? "일시정지" : "실행"; $("btnScan").disabled = v; }
+  $("btnRun").addEventListener("click", () => setRunning(!running));
+  $("btnScan").addEventListener("click", () => { sim.tick(); sample(); });
+  $("selSpeed").addEventListener("change", (e) => (speed = parseFloat(e.target.value)));
+  $("btnResetSim").addEventListener("click", () => {
+    const old = sim;
+    sim = new Sim(PROG, { operator: old.op.enabled });
+    sim.op.inputs.SS_AUTO = old.op.inputs.SS_AUTO;
+    sim.op.inputs.EMG_OK = old.op.inputs.EMG_OK;
+    old.plant.faults.forEach((f) => sim.plant.faults.add(f));
+    trace = [];
+    airUpdate();
+  });
+
+  function render() {
+    PROG.rungs.forEach((r) => { flow(r.expr, true); nodes(r.expr, true, r.expr.pout); });
+    for (const w of watchers) { const v = w.fn(); if (v !== w.last) { w.last = v; w.apply(v); } }
+    drawMachine(); drawDiag(); drawLog(); drawChart();
+  }
+  function frame(now) {
+    const dt = Math.min(now - lastNow, 100);
+    lastNow = now;
+    if (running) {
+      accMs += dt * speed;
+      let n = 0;
+      while (accMs >= sim.dtMs && n < 60) { sim.tick(); sample(); accMs -= sim.dtMs; n++; }
+      if (n === 60) accMs = 0;
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  setDialect("melsec");
+  airUpdate();
+  setRunning(running);
+  if (!running) { for (let k = 0; k < 260; k++) { sim.tick(); sample(); } } // 정지 상태로 열려도 동작 중인 장면을 보여 준다
+  requestAnimationFrame(frame);
+})();
+</script>

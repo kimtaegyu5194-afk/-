@@ -1,0 +1,2357 @@
+{
+ "name": "버튼 자동 조립기",
+ "meta": {
+  "STEP_NAMES": {
+   "0": "대기",
+   "1": "S1 클램프 전진",
+   "2": "S2 이송 전진",
+   "3": "S3 가압 하강",
+   "4": "S4 가압 유지",
+   "5": "S5 가압 상승",
+   "6": "S6 비전 판정",
+   "7": "S7 이송 후진",
+   "8": "S8 클램프 후진",
+   "9": "S9 취출 대기",
+   "20": "원점복귀"
+  },
+  "STEP_IO": {
+   "1": [
+    "SOL_CLAMP_FWD",
+    "LS_CLAMP_FWD",
+    "LS_CLAMP_BWD"
+   ],
+   "2": [
+    "SOL_TRANS_FWD",
+    "LS_TRANS_FWD",
+    "LS_TRANS_BWD"
+   ],
+   "3": [
+    "SOL_PRESS_DN",
+    "LS_PRESS_DN",
+    "LS_PRESS_UP"
+   ],
+   "5": [
+    null,
+    "LS_PRESS_UP",
+    "LS_PRESS_DN"
+   ],
+   "7": [
+    "SOL_TRANS_BWD",
+    "LS_TRANS_BWD",
+    "LS_TRANS_FWD"
+   ],
+   "8": [
+    "SOL_CLAMP_BWD",
+    "LS_CLAMP_BWD",
+    "LS_CLAMP_FWD"
+   ]
+  },
+  "FAULTS": {
+   "reed_press_dn_dead": "리드 스위치 X15 미감지 (가압 하강단, 단선·위치 틀어짐)",
+   "reed_clamp_fwd_stuck": "리드 스위치 X11 고착 ON (클램프 전진단)",
+   "sol_trans_fwd_dead": "솔레노이드 Y2 코일 불량 (이송 전진 밸브 미전환)",
+   "press_jam": "가압 실린더 기구 간섭 (스트로크 70 % 에서 정지)",
+   "trans_slow": "이송 속도 저하 (스피드 컨트롤러 과조임, 1/8 배)",
+   "vis_false_ng": "비전 오판정 (양품을 NG 로 판정)",
+   "vis_dead": "비전 무응답",
+   "no_button": "버튼 미공급 (작업자가 버튼을 올리지 않음)"
+  },
+  "ALM_HOME": 20,
+  "ALM_EMG": 30,
+  "ALM_AIR": 31
+ },
+ "devices": [
+  {
+   "sym": "PB_START_L",
+   "addr": "X0",
+   "ls": "P00000",
+   "kind": "X",
+   "comment": "양수 기동 버튼 (좌)"
+  },
+  {
+   "sym": "PB_START_R",
+   "addr": "X1",
+   "ls": "P00001",
+   "kind": "X",
+   "comment": "양수 기동 버튼 (우)"
+  },
+  {
+   "sym": "PB_RESET",
+   "addr": "X2",
+   "ls": "P00002",
+   "kind": "X",
+   "comment": "리셋 / NG 확인 버튼"
+  },
+  {
+   "sym": "PB_HOME",
+   "addr": "X3",
+   "ls": "P00003",
+   "kind": "X",
+   "comment": "원점복귀 버튼"
+  },
+  {
+   "sym": "EMG_OK",
+   "addr": "X4",
+   "ls": "P00004",
+   "kind": "X",
+   "comment": "비상정지 (b접점 배선, 정상 = ON)"
+  },
+  {
+   "sym": "SS_AUTO",
+   "addr": "X5",
+   "ls": "P00005",
+   "kind": "X",
+   "comment": "자동/수동 셀렉터 (ON = 자동)"
+  },
+  {
+   "sym": "PS_AIR",
+   "addr": "X6",
+   "ls": "P00006",
+   "kind": "X",
+   "comment": "공압 압력 스위치 (ON = 정상)"
+  },
+  {
+   "sym": "PH_HOUSING",
+   "addr": "X7",
+   "ls": "P00007",
+   "kind": "X",
+   "comment": "하우징 유무 센서"
+  },
+  {
+   "sym": "PH_BUTTON",
+   "addr": "X10",
+   "ls": "P00008",
+   "kind": "X",
+   "comment": "버튼 유무 센서"
+  },
+  {
+   "sym": "LS_CLAMP_FWD",
+   "addr": "X11",
+   "ls": "P00009",
+   "kind": "X",
+   "comment": "클램프 전진단 리드 스위치"
+  },
+  {
+   "sym": "LS_CLAMP_BWD",
+   "addr": "X12",
+   "ls": "P0000A",
+   "kind": "X",
+   "comment": "클램프 후진단 리드 스위치"
+  },
+  {
+   "sym": "LS_TRANS_FWD",
+   "addr": "X13",
+   "ls": "P0000B",
+   "kind": "X",
+   "comment": "이송 전진단 (가압 위치) 리드 스위치"
+  },
+  {
+   "sym": "LS_TRANS_BWD",
+   "addr": "X14",
+   "ls": "P0000C",
+   "kind": "X",
+   "comment": "이송 후진단 (투입 위치) 리드 스위치"
+  },
+  {
+   "sym": "LS_PRESS_DN",
+   "addr": "X15",
+   "ls": "P0000D",
+   "kind": "X",
+   "comment": "가압 하강단 리드 스위치"
+  },
+  {
+   "sym": "LS_PRESS_UP",
+   "addr": "X16",
+   "ls": "P0000E",
+   "kind": "X",
+   "comment": "가압 상승단 리드 스위치"
+  },
+  {
+   "sym": "VIS_OK",
+   "addr": "X17",
+   "ls": "P0000F",
+   "kind": "X",
+   "comment": "비전 판정 OK"
+  },
+  {
+   "sym": "VIS_NG",
+   "addr": "X20",
+   "ls": "P00010",
+   "kind": "X",
+   "comment": "비전 판정 NG"
+  },
+  {
+   "sym": "PB_MAN_CLAMP_FWD",
+   "addr": "X21",
+   "ls": "P00011",
+   "kind": "X",
+   "comment": "수동: 클램프 전진"
+  },
+  {
+   "sym": "PB_MAN_CLAMP_BWD",
+   "addr": "X22",
+   "ls": "P00012",
+   "kind": "X",
+   "comment": "수동: 클램프 후진"
+  },
+  {
+   "sym": "PB_MAN_TRANS_FWD",
+   "addr": "X23",
+   "ls": "P00013",
+   "kind": "X",
+   "comment": "수동: 이송 전진"
+  },
+  {
+   "sym": "PB_MAN_TRANS_BWD",
+   "addr": "X24",
+   "ls": "P00014",
+   "kind": "X",
+   "comment": "수동: 이송 후진"
+  },
+  {
+   "sym": "SOL_CLAMP_FWD",
+   "addr": "Y0",
+   "ls": "P00020",
+   "kind": "Y",
+   "comment": "클램프 전진 솔레노이드"
+  },
+  {
+   "sym": "SOL_CLAMP_BWD",
+   "addr": "Y1",
+   "ls": "P00021",
+   "kind": "Y",
+   "comment": "클램프 후진 솔레노이드"
+  },
+  {
+   "sym": "SOL_TRANS_FWD",
+   "addr": "Y2",
+   "ls": "P00022",
+   "kind": "Y",
+   "comment": "이송 전진 솔레노이드"
+  },
+  {
+   "sym": "SOL_TRANS_BWD",
+   "addr": "Y3",
+   "ls": "P00023",
+   "kind": "Y",
+   "comment": "이송 후진 솔레노이드"
+  },
+  {
+   "sym": "SOL_PRESS_DN",
+   "addr": "Y4",
+   "ls": "P00024",
+   "kind": "Y",
+   "comment": "가압 하강 솔레노이드 (단동)"
+  },
+  {
+   "sym": "VIS_TRIG",
+   "addr": "Y5",
+   "ls": "P00025",
+   "kind": "Y",
+   "comment": "비전 트리거"
+  },
+  {
+   "sym": "TL_GREEN",
+   "addr": "Y6",
+   "ls": "P00026",
+   "kind": "Y",
+   "comment": "타워램프 녹색 (운전 중)"
+  },
+  {
+   "sym": "TL_YELLOW",
+   "addr": "Y7",
+   "ls": "P00027",
+   "kind": "Y",
+   "comment": "타워램프 황색 (대기)"
+  },
+  {
+   "sym": "TL_RED",
+   "addr": "Y10",
+   "ls": "P00028",
+   "kind": "Y",
+   "comment": "타워램프 적색 (이상)"
+  },
+  {
+   "sym": "BUZZER",
+   "addr": "Y11",
+   "ls": "P00029",
+   "kind": "Y",
+   "comment": "부저"
+  },
+  {
+   "sym": "PL_OK",
+   "addr": "Y12",
+   "ls": "P0002A",
+   "kind": "Y",
+   "comment": "판정 OK 램프"
+  },
+  {
+   "sym": "PL_NG",
+   "addr": "Y13",
+   "ls": "P0002B",
+   "kind": "Y",
+   "comment": "판정 NG 램프"
+  },
+  {
+   "sym": "RUN_OK",
+   "addr": "M0",
+   "ls": "M00000",
+   "kind": "M",
+   "comment": "운전 가능 (비상정지/공압/이상 없음)"
+  },
+  {
+   "sym": "ORIGIN",
+   "addr": "M1",
+   "ls": "M00001",
+   "kind": "M",
+   "comment": "원점 (전 실린더 복귀)"
+  },
+  {
+   "sym": "TWO_HAND",
+   "addr": "M2",
+   "ls": "M00002",
+   "kind": "M",
+   "comment": "양수 조작 성립"
+  },
+  {
+   "sym": "AUTO_MODE",
+   "addr": "M3",
+   "ls": "M00003",
+   "kind": "M",
+   "comment": "자동 모드"
+  },
+  {
+   "sym": "MAN_MODE",
+   "addr": "M4",
+   "ls": "M00004",
+   "kind": "M",
+   "comment": "수동 모드"
+  },
+  {
+   "sym": "CYCLE_ON",
+   "addr": "M5",
+   "ls": "M00005",
+   "kind": "M",
+   "comment": "사이클 진행 중"
+  },
+  {
+   "sym": "HOMING",
+   "addr": "M6",
+   "ls": "M00006",
+   "kind": "M",
+   "comment": "원점복귀 중"
+  },
+  {
+   "sym": "JUDGE_OK",
+   "addr": "M7",
+   "ls": "M00007",
+   "kind": "M",
+   "comment": "판정 OK 기억"
+  },
+  {
+   "sym": "JUDGE_NG",
+   "addr": "M8",
+   "ls": "M00008",
+   "kind": "M",
+   "comment": "판정 NG 기억"
+  },
+  {
+   "sym": "S1",
+   "addr": "M10",
+   "ls": "M0000A",
+   "kind": "M",
+   "comment": "스텝1 클램프 전진"
+  },
+  {
+   "sym": "S2",
+   "addr": "M11",
+   "ls": "M0000B",
+   "kind": "M",
+   "comment": "스텝2 이송 전진"
+  },
+  {
+   "sym": "S3",
+   "addr": "M12",
+   "ls": "M0000C",
+   "kind": "M",
+   "comment": "스텝3 가압 하강"
+  },
+  {
+   "sym": "S4",
+   "addr": "M13",
+   "ls": "M0000D",
+   "kind": "M",
+   "comment": "스텝4 가압 유지"
+  },
+  {
+   "sym": "S5",
+   "addr": "M14",
+   "ls": "M0000E",
+   "kind": "M",
+   "comment": "스텝5 가압 상승"
+  },
+  {
+   "sym": "S6",
+   "addr": "M15",
+   "ls": "M0000F",
+   "kind": "M",
+   "comment": "스텝6 비전 판정"
+  },
+  {
+   "sym": "S7",
+   "addr": "M16",
+   "ls": "M00010",
+   "kind": "M",
+   "comment": "스텝7 이송 후진"
+  },
+  {
+   "sym": "S8",
+   "addr": "M17",
+   "ls": "M00011",
+   "kind": "M",
+   "comment": "스텝8 클램프 후진"
+  },
+  {
+   "sym": "S9",
+   "addr": "M18",
+   "ls": "M00012",
+   "kind": "M",
+   "comment": "스텝9 취출 대기"
+  },
+  {
+   "sym": "ALM_EMG",
+   "addr": "M30",
+   "ls": "M0001E",
+   "kind": "M",
+   "comment": "이상: 비상정지"
+  },
+  {
+   "sym": "ALM_AIR",
+   "addr": "M31",
+   "ls": "M0001F",
+   "kind": "M",
+   "comment": "이상: 공압 저하"
+  },
+  {
+   "sym": "ALM_STEP",
+   "addr": "M32",
+   "ls": "M00020",
+   "kind": "M",
+   "comment": "이상: 스텝 타임아웃"
+  },
+  {
+   "sym": "ALM_ANY",
+   "addr": "M34",
+   "ls": "M00022",
+   "kind": "M",
+   "comment": "이상 종합"
+  },
+  {
+   "sym": "T_2H",
+   "addr": "T0",
+   "ls": "T0000",
+   "kind": "T",
+   "comment": "양수 동시성 감시 0.5 s"
+  },
+  {
+   "sym": "T_DWELL",
+   "addr": "T1",
+   "ls": "T0001",
+   "kind": "T",
+   "comment": "가압 유지 0.5 s"
+  },
+  {
+   "sym": "T_VIS",
+   "addr": "T2",
+   "ls": "T0002",
+   "kind": "T",
+   "comment": "비전 트리거 안정 지연 0.2 s"
+  },
+  {
+   "sym": "T_AIR",
+   "addr": "T3",
+   "ls": "T0003",
+   "kind": "T",
+   "comment": "공압 저하 필터 0.5 s"
+  },
+  {
+   "sym": "T_CLR",
+   "addr": "T4",
+   "ls": "T0004",
+   "kind": "T",
+   "comment": "카운터 클리어 길게 누름 3 s"
+  },
+  {
+   "sym": "T_S1",
+   "addr": "T10",
+   "ls": "T0010",
+   "kind": "T",
+   "comment": "S1 감시 5 s"
+  },
+  {
+   "sym": "T_S2",
+   "addr": "T11",
+   "ls": "T0011",
+   "kind": "T",
+   "comment": "S2 감시 5 s"
+  },
+  {
+   "sym": "T_S3",
+   "addr": "T12",
+   "ls": "T0012",
+   "kind": "T",
+   "comment": "S3 감시 5 s"
+  },
+  {
+   "sym": "T_S5",
+   "addr": "T14",
+   "ls": "T0014",
+   "kind": "T",
+   "comment": "S5 감시 5 s"
+  },
+  {
+   "sym": "T_S6",
+   "addr": "T15",
+   "ls": "T0015",
+   "kind": "T",
+   "comment": "S6 비전 응답 감시 2 s"
+  },
+  {
+   "sym": "T_S7",
+   "addr": "T16",
+   "ls": "T0016",
+   "kind": "T",
+   "comment": "S7 감시 5 s"
+  },
+  {
+   "sym": "T_S8",
+   "addr": "T17",
+   "ls": "T0017",
+   "kind": "T",
+   "comment": "S8 감시 5 s"
+  },
+  {
+   "sym": "T_HOME",
+   "addr": "T19",
+   "ls": "T0019",
+   "kind": "T",
+   "comment": "원점복귀 감시 10 s"
+  },
+  {
+   "sym": "C_OK",
+   "addr": "C0",
+   "ls": "C0000",
+   "kind": "C",
+   "comment": "양품 수량"
+  },
+  {
+   "sym": "C_NG",
+   "addr": "C1",
+   "ls": "C0001",
+   "kind": "C",
+   "comment": "불량 수량"
+  },
+  {
+   "sym": "D_STEP",
+   "addr": "D0",
+   "ls": "D00000",
+   "kind": "D",
+   "comment": "현재 스텝 번호 (0 대기, 1~9, 20 원점복귀)"
+  },
+  {
+   "sym": "D_ALM",
+   "addr": "D1",
+   "ls": "D00001",
+   "kind": "D",
+   "comment": "이상 코드 (멈춘 스텝 번호 / 20 원점복귀 / 30 비상정지 / 31 공압)"
+  }
+ ],
+ "rungs": [
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "이상 리셋 (원인이 남아 있으면 아래 렁에서 다시 SET)",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "PB_RESET",
+      "m": "RE"
+     },
+     {
+      "t": "c",
+      "s": "EMG_OK",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "PS_AIR",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "RST",
+     "sym": "ALM_EMG",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "ALM_AIR",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "ALM_STEP",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_ALM",
+     "k": 0
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "비상정지",
+   "expr": {
+    "t": "c",
+    "s": "EMG_OK",
+    "m": "NC"
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "ALM_EMG",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_ALM",
+     "k": 30
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "공압 저하 필터",
+   "expr": {
+    "t": "c",
+    "s": "PS_AIR",
+    "m": "NC"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_AIR",
+     "k": 5
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "공압 저하",
+   "expr": {
+    "t": "c",
+    "s": "T_AIR",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "ALM_AIR",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_ALM",
+     "k": 31
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "S1 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상",
+   "expr": {
+    "t": "c",
+    "s": "S1",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_S1",
+     "k": 50
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "S2 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상",
+   "expr": {
+    "t": "c",
+    "s": "S2",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_S2",
+     "k": 50
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "S3 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상",
+   "expr": {
+    "t": "c",
+    "s": "S3",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_S3",
+     "k": 50
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "S5 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상",
+   "expr": {
+    "t": "c",
+    "s": "S5",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_S5",
+     "k": 50
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "S6 감시 타이머: 스텝이 2 s 안에 끝나지 않으면 이상",
+   "expr": {
+    "t": "c",
+    "s": "S6",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_S6",
+     "k": 20
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "S7 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상",
+   "expr": {
+    "t": "c",
+    "s": "S7",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_S7",
+     "k": 50
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "S8 감시 타이머: 스텝이 5 s 안에 끝나지 않으면 이상",
+   "expr": {
+    "t": "c",
+    "s": "S8",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_S8",
+     "k": 50
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "원점복귀 감시 타이머",
+   "expr": {
+    "t": "c",
+    "s": "HOMING",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_HOME",
+     "k": 100
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "스텝 타임아웃: 멈춘 스텝 번호 D_STEP 을 이상 코드 D_ALM 에 기록",
+   "expr": {
+    "t": "or",
+    "i": [
+     {
+      "t": "c",
+      "s": "T_S1",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "T_S2",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "T_S3",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "T_S5",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "T_S6",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "T_S7",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "T_S8",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "T_HOME",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "ALM_STEP",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_ALM",
+     "k": "D_STEP"
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "이상 종합",
+   "expr": {
+    "t": "or",
+    "i": [
+     {
+      "t": "c",
+      "s": "ALM_EMG",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "ALM_AIR",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "ALM_STEP",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "ALM_ANY",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "이상 발생 시 진행 스텝 해제 (S9 취출 대기는 유지)",
+   "expr": {
+    "t": "c",
+    "s": "ALM_ANY",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "RST",
+     "sym": "S1",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S2",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S3",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S4",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S5",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S6",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S7",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S8",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "HOMING",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "1. 이상 감지 · 인터록",
+   "comment": "운전 가능",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "EMG_OK",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "PS_AIR",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "ALM_ANY",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "RUN_OK",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "2. 운전 모드 · 기동 조건",
+   "comment": "원점: 3개 실린더 모두 복귀단 ON, 전진단 OFF",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "LS_CLAMP_BWD",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_CLAMP_FWD",
+      "m": "NC"
+     },
+     {
+      "t": "c",
+      "s": "LS_TRANS_BWD",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_TRANS_FWD",
+      "m": "NC"
+     },
+     {
+      "t": "c",
+      "s": "LS_PRESS_UP",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_PRESS_DN",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "ORIGIN",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "2. 운전 모드 · 기동 조건",
+   "comment": "사이클 진행 중",
+   "expr": {
+    "t": "or",
+    "i": [
+     {
+      "t": "c",
+      "s": "S1",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "S2",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "S3",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "S4",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "S5",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "S6",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "S7",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "S8",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "S9",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "CYCLE_ON",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "2. 운전 모드 · 기동 조건",
+   "comment": "대기 중이면 스텝 번호 0 (이상 중에는 멈춘 스텝 번호를 유지)",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "CYCLE_ON",
+      "m": "NC"
+     },
+     {
+      "t": "c",
+      "s": "HOMING",
+      "m": "NC"
+     },
+     {
+      "t": "c",
+      "s": "ALM_ANY",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 0
+    }
+   ]
+  },
+  {
+   "section": "2. 운전 모드 · 기동 조건",
+   "comment": "자동 모드",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "SS_AUTO",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "RUN_OK",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "AUTO_MODE",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "2. 운전 모드 · 기동 조건",
+   "comment": "수동 모드",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "SS_AUTO",
+      "m": "NC"
+     },
+     {
+      "t": "c",
+      "s": "RUN_OK",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "CYCLE_ON",
+      "m": "NC"
+     },
+     {
+      "t": "c",
+      "s": "HOMING",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "MAN_MODE",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "2. 운전 모드 · 기동 조건",
+   "comment": "양수 동시성 타이머: 첫 버튼부터 0.5 s",
+   "expr": {
+    "t": "or",
+    "i": [
+     {
+      "t": "c",
+      "s": "PB_START_L",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "PB_START_R",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_2H",
+     "k": 5
+    }
+   ]
+  },
+  {
+   "section": "2. 운전 모드 · 기동 조건",
+   "comment": "양수 조작 성립: 0.5 s 안에 둘 다 누름, 둘 다 누르는 동안 자기유지",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "PB_START_L",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "PB_START_R",
+      "m": "NO"
+     },
+     {
+      "t": "or",
+      "i": [
+       {
+        "t": "c",
+        "s": "T_2H",
+        "m": "NC"
+       },
+       {
+        "t": "c",
+        "s": "TWO_HAND",
+        "m": "NO"
+       }
+      ]
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "TWO_HAND",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "3. 원점복귀",
+   "comment": "원점복귀 시작",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "PB_HOME",
+      "m": "RE"
+     },
+     {
+      "t": "c",
+      "s": "RUN_OK",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "CYCLE_ON",
+      "m": "NC"
+     },
+     {
+      "t": "c",
+      "s": "ORIGIN",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "HOMING",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 20
+    }
+   ]
+  },
+  {
+   "section": "3. 원점복귀",
+   "comment": "원점복귀 완료",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "HOMING",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "ORIGIN",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "RST",
+     "sym": "HOMING",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "기동: 자동 + 원점 + 부품 2종 있음 + 양수 조작 -> S1",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "TWO_HAND",
+      "m": "RE"
+     },
+     {
+      "t": "c",
+      "s": "AUTO_MODE",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "ORIGIN",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "PH_HOUSING",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "PH_BUTTON",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "CYCLE_ON",
+      "m": "NC"
+     },
+     {
+      "t": "c",
+      "s": "HOMING",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "S1",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "JUDGE_OK",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "JUDGE_NG",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 1
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "S1 -> S2: 클램프 전진단",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S1",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_CLAMP_FWD",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "S2",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S1",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 2
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "S2 -> S3: 이송 전진단",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S2",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_TRANS_FWD",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "S3",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S2",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 3
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "S3 -> S4: 가압 하강단",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S3",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_PRESS_DN",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "S4",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S3",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 4
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "가압 유지 시간",
+   "expr": {
+    "t": "c",
+    "s": "S4",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_DWELL",
+     "k": 5
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "S4 -> S5: 유지 완료",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S4",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "T_DWELL",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "S5",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S4",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 5
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "S5 -> S6: 가압 상승단",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S5",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_PRESS_UP",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "S6",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S5",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 6
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "비전 트리거 전 안정 지연",
+   "expr": {
+    "t": "c",
+    "s": "S6",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_VIS",
+     "k": 2
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "판정 OK 기억 (트리거 출력 이후의 결과만 채택)",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S6",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "VIS_TRIG",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "VIS_OK",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "VIS_NG",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "JUDGE_OK",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "판정 NG 기억",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S6",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "VIS_TRIG",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "VIS_NG",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "JUDGE_NG",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "S6 -> S7: 판정 완료",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S6",
+      "m": "NO"
+     },
+     {
+      "t": "or",
+      "i": [
+       {
+        "t": "c",
+        "s": "JUDGE_OK",
+        "m": "NO"
+       },
+       {
+        "t": "c",
+        "s": "JUDGE_NG",
+        "m": "NO"
+       }
+      ]
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "S7",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S6",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 7
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "S7 -> S8: 이송 후진단",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S7",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_TRANS_BWD",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "S8",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S7",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 8
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "S8 -> S9: 클램프 후진단",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S8",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_CLAMP_BWD",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "SET",
+     "sym": "S9",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "S8",
+     "k": null
+    },
+    {
+     "op": "MOV",
+     "sym": "D_STEP",
+     "k": 9
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "NG 확인: 리셋 버튼을 눌러야 취출 완료로 인정",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S9",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "PB_RESET",
+      "m": "RE"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "RST",
+     "sym": "JUDGE_NG",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "4. 자동 시퀀스 (스텝 릴레이 SET/RST)",
+   "comment": "사이클 종료: 제품 취출 확인",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S9",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "PH_HOUSING",
+      "m": "NC"
+     },
+     {
+      "t": "c",
+      "s": "JUDGE_NG",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "RST",
+     "sym": "S9",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "클램프 전진",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "or",
+      "i": [
+       {
+        "t": "c",
+        "s": "S1",
+        "m": "NO"
+       },
+       {
+        "t": "and",
+        "i": [
+         {
+          "t": "c",
+          "s": "MAN_MODE",
+          "m": "NO"
+         },
+         {
+          "t": "c",
+          "s": "PB_MAN_CLAMP_FWD",
+          "m": "NO"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "t": "c",
+      "s": "SOL_CLAMP_BWD",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "SOL_CLAMP_FWD",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "클램프 후진: 이송 후진단 + 가압 상승단에서만",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "or",
+      "i": [
+       {
+        "t": "c",
+        "s": "S8",
+        "m": "NO"
+       },
+       {
+        "t": "c",
+        "s": "HOMING",
+        "m": "NO"
+       },
+       {
+        "t": "and",
+        "i": [
+         {
+          "t": "c",
+          "s": "MAN_MODE",
+          "m": "NO"
+         },
+         {
+          "t": "c",
+          "s": "PB_MAN_CLAMP_BWD",
+          "m": "NO"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "t": "c",
+      "s": "LS_TRANS_BWD",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_PRESS_UP",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "SOL_CLAMP_FWD",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "SOL_CLAMP_BWD",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "이송 전진: 가압 상승단에서만",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "or",
+      "i": [
+       {
+        "t": "c",
+        "s": "S2",
+        "m": "NO"
+       },
+       {
+        "t": "and",
+        "i": [
+         {
+          "t": "c",
+          "s": "MAN_MODE",
+          "m": "NO"
+         },
+         {
+          "t": "c",
+          "s": "PB_MAN_TRANS_FWD",
+          "m": "NO"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "t": "c",
+      "s": "LS_PRESS_UP",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "SOL_TRANS_BWD",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "SOL_TRANS_FWD",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "이송 후진: 가압 상승단에서만",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "or",
+      "i": [
+       {
+        "t": "c",
+        "s": "S7",
+        "m": "NO"
+       },
+       {
+        "t": "c",
+        "s": "HOMING",
+        "m": "NO"
+       },
+       {
+        "t": "and",
+        "i": [
+         {
+          "t": "c",
+          "s": "MAN_MODE",
+          "m": "NO"
+         },
+         {
+          "t": "c",
+          "s": "PB_MAN_TRANS_BWD",
+          "m": "NO"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "t": "c",
+      "s": "LS_PRESS_UP",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "SOL_TRANS_FWD",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "SOL_TRANS_BWD",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "가압 하강: 클램프 전진단 + 이송 전진단. S3 는 양수 버튼을 누르는 동안만 하강 (놓으면 상승)",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "or",
+      "i": [
+       {
+        "t": "and",
+        "i": [
+         {
+          "t": "or",
+          "i": [
+           {
+            "t": "c",
+            "s": "S3",
+            "m": "NO"
+           },
+           {
+            "t": "c",
+            "s": "MAN_MODE",
+            "m": "NO"
+           }
+          ]
+         },
+         {
+          "t": "c",
+          "s": "TWO_HAND",
+          "m": "NO"
+         }
+        ]
+       },
+       {
+        "t": "c",
+        "s": "S4",
+        "m": "NO"
+       }
+      ]
+     },
+     {
+      "t": "c",
+      "s": "LS_CLAMP_FWD",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "LS_TRANS_FWD",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "RUN_OK",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "SOL_PRESS_DN",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "비전 트리거",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "S6",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "T_VIS",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "VIS_TRIG",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "타워램프 녹색: 운전 중",
+   "expr": {
+    "t": "or",
+    "i": [
+     {
+      "t": "and",
+      "i": [
+       {
+        "t": "c",
+        "s": "CYCLE_ON",
+        "m": "NO"
+       },
+       {
+        "t": "c",
+        "s": "S9",
+        "m": "NC"
+       }
+      ]
+     },
+     {
+      "t": "c",
+      "s": "HOMING",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "TL_GREEN",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "타워램프 황색: 대기",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "RUN_OK",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "TL_GREEN",
+      "m": "NC"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "TL_YELLOW",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "타워램프 적색: 이상",
+   "expr": {
+    "t": "c",
+    "s": "ALM_ANY",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "TL_RED",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "부저: 이상 또는 NG",
+   "expr": {
+    "t": "or",
+    "i": [
+     {
+      "t": "c",
+      "s": "ALM_ANY",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "JUDGE_NG",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "BUZZER",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "판정 OK 램프",
+   "expr": {
+    "t": "c",
+    "s": "JUDGE_OK",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "PL_OK",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "5. 출력",
+   "comment": "판정 NG 램프",
+   "expr": {
+    "t": "c",
+    "s": "JUDGE_NG",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "OUT",
+     "sym": "PL_NG",
+     "k": null
+    }
+   ]
+  },
+  {
+   "section": "6. 생산 카운터",
+   "comment": "양품 카운트",
+   "expr": {
+    "t": "c",
+    "s": "JUDGE_OK",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "CTU",
+     "sym": "C_OK",
+     "k": 9999
+    }
+   ]
+  },
+  {
+   "section": "6. 생산 카운터",
+   "comment": "불량 카운트",
+   "expr": {
+    "t": "c",
+    "s": "JUDGE_NG",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "CTU",
+     "sym": "C_NG",
+     "k": 9999
+    }
+   ]
+  },
+  {
+   "section": "6. 생산 카운터",
+   "comment": "수동 모드에서 리셋 3 s 길게 누름",
+   "expr": {
+    "t": "and",
+    "i": [
+     {
+      "t": "c",
+      "s": "MAN_MODE",
+      "m": "NO"
+     },
+     {
+      "t": "c",
+      "s": "PB_RESET",
+      "m": "NO"
+     }
+    ]
+   },
+   "outs": [
+    {
+     "op": "TON",
+     "sym": "T_CLR",
+     "k": 30
+    }
+   ]
+  },
+  {
+   "section": "6. 생산 카운터",
+   "comment": "카운터 클리어",
+   "expr": {
+    "t": "c",
+    "s": "T_CLR",
+    "m": "NO"
+   },
+   "outs": [
+    {
+     "op": "RST",
+     "sym": "C_OK",
+     "k": null
+    },
+    {
+     "op": "RST",
+     "sym": "C_NG",
+     "k": null
+    }
+   ]
+  }
+ ]
+}
