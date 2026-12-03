@@ -144,5 +144,5 @@ curl http://127.0.0.1:8000/api/logs
 | `flightlog/db.py`, `flightlog/config.py` | DB 테이블, 설정 |
 | `flightlog/tests/` | 자동 테스트와 샘플 기록 6종 (pyulog 저장소에서 가져옴, BSD-3-Clause) |
 | `docs/flightlog/SPEC.md` | 작업 명세. 정한 동작, 남은 일, 그룹웨어 담당자에게 확인할 질문 |
-| `docs/flightlog/DEVLOG.md` | 개발 과정 기록 |
+| `docs/flightlog/DEVLOG.md`, `DEVLOG-SERVER.md` | 개발 과정 기록 (1단계, 서버 설치판) |
 | `.claude/agents/` | 이어서 개발할 때 쓰는 Claude Code 에이전트 정의 3개 (개발, 검증, 보안 검토) |
