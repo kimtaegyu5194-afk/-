@@ -1,0 +1,5 @@
+# 테스트용 의존성.
+-r requirements.txt
+pytest>=8
+httpx2>=2
+moto>=5
