@@ -1,8 +1,13 @@
 """ULog 파일에서 요약을 뽑는다. 파일 해석은 pyulog가 한다.
 
 로그에 토픽이나 필드가 없어서 구할 수 없는 항목은 `None` 으로 둔다.
+
+올라온 파일은 믿을 수 없는 입력이고, pyulog는 손상된 구간을 1바이트씩 건너뛰느라 몇 분씩 걸릴 수
+있다. 그래서 추출은 별도 프로세스에서 하고, 시간 제한을 넘으면 그 프로세스를 죽인다.
 """
 
+import multiprocessing
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -10,6 +15,8 @@ import numpy as np
 from pyulog import ULog
 from pyulog.exceptions import ULogException
 from pyulog.px4_events import PX4Events
+
+from .config import summary_time_limit
 
 # 요약에 쓰는 토픽만 읽는다. 큰 로그를 통째로 메모리에 올리지 않기 위해서다.
 TOPICS = [
@@ -21,6 +28,23 @@ TOPICS = [
     "sensor_gps",
     "event",
 ]
+
+SUMMARY_KEYS = (
+    "vehicle_uuid",
+    "hardware",
+    "firmware_version",
+    "firmware_git_hash",
+    "start_time_utc",
+    "log_duration_s",
+    "flight_time_s",
+    "flight_modes",
+    "max_altitude_m",
+    "max_speed_m_s",
+    "min_battery_voltage_v",
+    "messages",
+    "dropout_count",
+    "dropout_duration_s",
+)
 
 # vehicle_status.nav_state 값의 이름. PX4 버전에 따라 뜻이 달라진 번호(6~9, 11)는 넣지 않았고,
 # 표에 없는 번호는 "nav_state_<번호>" 로 낸다.
@@ -49,33 +73,81 @@ WARNING_LEVELS = {"EMERGENCY", "ALERT", "CRITICAL", "ERROR", "WARNING"}
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
+# 추출 프로세스는 forkserver에서 갈라져 나온다. 서버 프로세스는 스레드를 쓰므로 직접 fork 하지
+# 않는다. forkserver가 이 모듈(numpy, pyulog 포함)을 미리 불러 두어서 갈라져 나오는 데 수 ms면 된다.
+_WORKERS = multiprocessing.get_context("forkserver")
+_WORKERS.set_forkserver_preload(["__main__", __name__])
+
 
 class NotULogError(Exception):
     """ULog로 해석할 수 없는 파일."""
 
 
+def summarize(path: Path) -> tuple[dict, bool]:
+    """`(요약, 잘림 여부)` 를 돌려준다. ULog가 아니면 `NotULogError`.
+
+    시간 제한(`config.summary_time_limit`)을 넘으면 추출을 멈추고, 모든 항목이 `None` 인 요약과
+    잘림 여부 `True` 를 돌려준다. 손상된 로그도 원본은 보관할 수 있게 하기 위해서다.
+    """
+    time_limit = summary_time_limit(os.path.getsize(path))
+    receiver, sender = _WORKERS.Pipe(duplex=False)
+    worker = _WORKERS.Process(target=_extract_into, args=(str(path), sender), daemon=True)
+    worker.start()
+    sender.close()  # 워커만 쥐고 있어야, 워커가 죽었을 때 받는 쪽이 알 수 있다
+    try:
+        if not receiver.poll(time_limit):
+            worker.kill()
+            return dict.fromkeys(SUMMARY_KEYS), True
+        try:
+            outcome, value = receiver.recv()
+        except EOFError:
+            raise RuntimeError("요약 추출 프로세스가 결과 없이 끝났다") from None
+    finally:
+        worker.join()
+        worker.close()
+        receiver.close()
+    if outcome == "not_ulog":
+        raise NotULogError(value)
+    return value
+
+
+def _extract_into(path: str, sender) -> None:
+    """추출 프로세스의 본문. 결과를 `sender` 로 보낸다. 그 밖의 오류는 프로세스를 끝낸다."""
+    try:
+        result = ("ok", _extract(path))
+    except NotULogError as error:
+        result = ("not_ulog", str(error))
+    sender.send(result)
+
+
 class _ReadTracker:
-    """pyulog에 넘기는 파일 래퍼. 파일 끝에서 메시지가 끊겼는지 본다.
+    """pyulog에 넘기는 파일 래퍼. 있어야 할 데이터가 파일에 없었는지 본다.
 
     pyulog는 메시지마다 머리 3바이트를 읽고 이어서 본문을 읽는다. 온전한 파일은 머리를 읽으려
     할 때 정확히 0바이트가 돌아오며 끝난다. 그 밖에 요청한 것보다 적게 읽힌 적이 있으면 메시지
-    중간에서 파일이 끝난 것이다. (pyulog의 `file_corruption` 은 데이터 구간이 잘린 것을 알려 주지 않는다.)
+    중간에서 파일이 끝난 것이다. 파일 끝 너머로 옮겨 가려 한 적이 있으면, 파일 머리가 알린
+    덧붙인 데이터의 위치보다 파일이 짧은 것이다.
+    (pyulog의 `file_corruption` 은 데이터 구간이 잘린 것을 알려 주지 않는다.)
     """
 
     _HEADER_SIZE = 3
 
     def __init__(self, file):
         self._file = file
-        self.short_read = False
+        self._size = os.fstat(file.fileno()).st_size
+        self.missing_data = False
 
     def read(self, size):
         data = self._file.read(size)
         if len(data) < size and not (size == self._HEADER_SIZE and not data):
-            self.short_read = True
+            self.missing_data = True
         return data
 
     def seek(self, *args):
-        return self._file.seek(*args)
+        position = self._file.seek(*args)
+        if position > self._size:
+            self.missing_data = True
+        return position
 
     def tell(self):
         return self._file.tell()
@@ -84,8 +156,7 @@ class _ReadTracker:
         self._file.close()
 
 
-def summarize(path: Path) -> tuple[dict, bool]:
-    """`(요약, 잘림 여부)` 를 돌려준다. ULog가 아니면 `NotULogError`."""
+def _extract(path: str) -> tuple[dict, bool]:
     with open(path, "rb") as file:
         tracker = _ReadTracker(file)
         try:
@@ -111,7 +182,9 @@ def summarize(path: Path) -> tuple[dict, bool]:
         "dropout_count": len(ulog.dropouts),
         "dropout_duration_s": sum(d.duration for d in ulog.dropouts) / 1000,
     }
-    return summary, tracker.short_read
+    # 형식 정의가 하나도 없으면 로그 내용이 시작되기도 전에 끝난 파일이다 (머리 16바이트뿐인 파일 등).
+    truncated = tracker.missing_data or not ulog.message_formats
+    return summary, truncated
 
 
 def _dataset(ulog: ULog, name: str, *fields: str):

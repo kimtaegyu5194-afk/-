@@ -1,5 +1,6 @@
 """테스트 공통 준비물."""
 
+import multiprocessing.util
 import socket
 import tempfile
 from pathlib import Path
@@ -32,11 +33,24 @@ def sample_bytes(name: str) -> bytes:
     return sample_path(name).read_bytes()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def multiprocessing_temp_dir():
+    """multiprocessing이 쓰는 임시 폴더(요약 추출 프로세스를 띄우는 소켓이 놓인다)를 미리 만든다.
+
+    처음 쓸 때 `tempfile.tempdir` 아래에 생기므로, 그대로 두면 `upload_tmp_dir` 로 바꿔 둔 폴더에
+    생겨서 "업로드 임시 파일이 남지 않았다"는 확인을 흐린다.
+    """
+    multiprocessing.util.get_temp_dir()
+
+
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
-    """어떤 테스트도 바깥 네트워크로 나가지 못하게 막는다."""
+    """어떤 테스트도 바깥 네트워크로 나가지 못하게 막는다. 같은 기계 안의 유닉스 소켓은 둔다."""
+    real_connect = socket.socket.connect
 
     def refuse(self, address):
+        if self.family == socket.AF_UNIX:
+            return real_connect(self, address)
         raise AssertionError(f"테스트가 네트워크 연결을 시도했다: {address!r}")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
