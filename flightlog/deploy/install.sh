@@ -65,13 +65,14 @@ if [ -d /run/systemd/system ]; then
     systemctl --no-pager --lines=5 status flightlog || true
 else
     echo "    systemd 가 돌고 있지 않아 서비스를 등록하지 못했습니다."
-    echo "    flightlog/deploy/flightlog.service 의 ExecStart 명령을 flightlog 계정으로 직접 띄워야 합니다."
+    echo "    $APP/flightlog/deploy/flightlog.service 의 ExecStart 명령을 flightlog 계정으로 직접 띄워야 합니다."
 fi
 
 cat <<DONE
 
 설치를 마쳤습니다. 남은 일:
   1. 서버 안에서 확인:  curl -i http://127.0.0.1:8090/api/logs   (로그인 전이므로 401 이 정상)
-  2. Apache 설정에 flightlog/deploy/apache-flightlog.conf 의 내용을 넣고 다시 읽힙니다.
+  2. Apache 설정에 $APP/flightlog/deploy/apache-flightlog.conf 의 내용을 넣고 다시 읽힙니다.
+     (설치 안내: $APP/flightlog/deploy/README.md)
   3. 브라우저로 그룹웨어에 로그인한 뒤 /groupware/flight-logs/ 를 엽니다.
 DONE
