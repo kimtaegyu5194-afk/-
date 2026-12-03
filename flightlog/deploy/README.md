@@ -23,7 +23,21 @@
 
 ## 1. 서비스 설치
 
-묶음을 푼 폴더에서 실행한다.
+먼저 프로그램을 서버로 가져온다. 둘 중 하나를 쓴다.
+
+- **GitHub에서 받기** (서버에 `git` 이 있고 `github.com` 에 접속할 수 있을 때). 저장소 이름이 `-` 라서 끝에 폴더 이름을 꼭 적는다.
+
+  ```bash
+  git clone --depth 1 --branch claude/wizardly-pascal-o209vx https://github.com/kimtaegyu5194-afk/-.git flightlog-src
+  ```
+
+  ```bash
+  cd flightlog-src
+  ```
+
+- **묶음 파일 옮기기**. `flightlog-server.zip` 을 서버에 복사해 풀고 `flightlog-server` 폴더로 들어간다.
+
+그 폴더(`flightlog/` 와 `docs/` 가 보이는 곳)에서 실행한다.
 
 ```bash
 sudo bash flightlog/deploy/install.sh
@@ -66,7 +80,7 @@ sudo systemctl restart flightlog
 
 ## 3. Apache 연결
 
-`apache-flightlog.conf` 의 내용을 `www.skyed.net` 의 `<VirtualHost>` 안에 넣는다.
+`/opt/flightlog/flightlog/deploy/apache-flightlog.conf` 의 내용을 `www.skyed.net` 의 `<VirtualHost>` 안에 넣는다.
 **그룹웨어의 `/groupware` 를 넘기는 `ProxyPass` 줄보다 위에 넣어야 한다.** 아래에 넣으면 요청이 그룹웨어로 간다.
 
 ```bash
