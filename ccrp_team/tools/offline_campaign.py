@@ -167,6 +167,9 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
 
     if predictor == "measured":
         factory = lambda obs, h: scenario.predict(obs, h)                    # noqa: E731
+    elif predictor == "oracle":
+        # 대조군: 참값 기동을 완벽히 아는 예측기 (관측 시각 이후 참값 궤적 그대로)
+        factory = lambda obs, h: scenario.carrier                            # noqa: E731
     else:
         factory = SetpointPredictor(t0 + command.get("start_delay", 0.0), command.get("duration", 8.0),
                                     math.radians(command.get("yaw_rate_deg_s", 0.0)),
@@ -266,7 +269,7 @@ def main():
     ap.add_argument("--accel-sigma", type=float, default=0.0, help="관측 가속도 백색 노이즈 [m/s²]")
     ap.add_argument("--accel-bias-sigma", type=float, default=0.0, help="관측 가속도 바이어스 [m/s²]")
     ap.add_argument("--accel-filter-tau", type=float, default=0.0, help="가속도 저역통과 시상수 [s]")
-    ap.add_argument("--predictor", choices=("measured", "setpoint", "setpoint_corrected"),
+    ap.add_argument("--predictor", choices=("measured", "setpoint", "setpoint_corrected", "oracle"),
                     default="measured", help="기체 궤적 예측 입력")
     ap.add_argument("--correction-tau", type=float, default=0.5, help="setpoint_corrected 잔차 필터 [s]")
     ap.add_argument("--rate-error-rel", type=float, default=0.0, help="실제 율/명령 율 상대오차 σ")
