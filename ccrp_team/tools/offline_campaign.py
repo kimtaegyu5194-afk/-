@@ -21,12 +21,15 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ccrp.campaign import make_cases, PROFILES                       # noqa: E402
 from ccrp.controller import Controller                               # noqa: E402
 from ccrp.ideal_release import calculated_state, plan_exact_events   # noqa: E402
 from ccrp.motion import ManeuverCarrier                              # noqa: E402
 from ccrp.physics import KinematicCarrier                            # noqa: E402
+from dataclasses import replace                                      # noqa: E402
+from lateral_guidance import GuidedCarrier, GuidedSetpointPredictor  # noqa: E402
 from ccrp.reference import reference_flight                          # noqa: E402
 from ccrp.scenario import from_dict                                  # noqa: E402
 from ccrp.scheduler import Executor, ExecutorConfig                  # noqa: E402
@@ -145,11 +148,25 @@ def apply_tracking_error(case, rng, rate_error_rel, onset_lag):
 
 
 def run_case(case, seed, noise, control_period, predictor="measured", correction_tau=0.0,
-             rate_error_rel=0.0, onset_lag=0.0):
+             rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7):
     command = case["scenario"]["carrier"]["motion"]          # 명령 = 캠페인이 계획한 기동
     t0 = case["scenario"]["carrier"].get("time", 0.0)
-    truth_raw = apply_tracking_error(case, random.Random(seed + 999), rate_error_rel, onset_lag)
-    scenario = from_dict(truth_raw)                          # 참값 = 추종오차가 섞인 실제 기동
+    guided = predictor.startswith("guided")
+    if guided:
+        # 참값 = 명령(기동 + 유도 보정)에 지연 후 (1+ε) 배로 반응하는 기체
+        scenario = from_dict(case["scenario"])
+        rng = random.Random(seed + 999)
+        eps_y = rng.gauss(0, rate_error_rel) if rate_error_rel else 0.0
+        eps_p = rng.gauss(0, rate_error_rel) if rate_error_rel else 0.0
+        t_on = t0 + command.get("start_delay", 0.0)
+        truth_carrier = GuidedCarrier(scenario.carrier.initial, t_on, t_on + command.get("duration", 8.0),
+                                      math.radians(command.get("yaw_rate_deg_s", 0.0)),
+                                      math.radians(command.get("pitch_rate_deg_s", 0.0)),
+                                      eps_y, eps_p, onset_lag, scenario.carrier.horizon)
+        scenario = replace(scenario, carrier=truth_carrier)
+    else:
+        truth_raw = apply_tracking_error(case, random.Random(seed + 999), rate_error_rel, onset_lag)
+        scenario = from_dict(truth_raw)                      # 참값 = 추종오차가 섞인 실제 기동
     if noise.get("accel_sigma", 0) or noise.get("accel_bias_sigma", 0):
         scenario = NoisyAccelScenario(scenario, noise.get("accel_sigma", 0),
                                       noise.get("accel_bias_sigma", 0), random.Random(seed + 7777),
@@ -167,6 +184,14 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
 
     if predictor == "measured":
         factory = lambda obs, h: scenario.predict(obs, h)                    # noqa: E731
+    elif guided:
+        t_on = t0 + command.get("start_delay", 0.0)
+        factory = GuidedSetpointPredictor(
+            truth_carrier, t_on, t_on + command.get("duration", 8.0),
+            math.radians(command.get("yaw_rate_deg_s", 0.0)), math.radians(command.get("pitch_rate_deg_s", 0.0)),
+            scenario.solver, estimated, scenario.target, scenario.terrain, scenario.delta_v,
+            scenario.raw.get("lab_release_window"), correction_tau, onset_lag,
+            gain=guidance_gain, enabled=(predictor == "guided"))
     elif predictor == "oracle":
         # 대조군: 참값 기동을 완벽히 아는 예측기 (관측 시각 이후 참값 궤적 그대로)
         factory = lambda obs, h: scenario.carrier                            # noqa: E731
@@ -188,6 +213,10 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
     plan_exact_events(scenario, actual, manifest, random.Random(seed), context, controller, executor,
                       Journal(), [], [], [])
     row = {"profile": case["profile"], "conditions": case["conditions"]}
+    if guided:
+        last = factory.log[-1] if factory.log else {}
+        row["guidance"] = {"u_final": factory.u, "frozen": factory.frozen, "updates": len(factory.u_hist) - 1,
+                           "last_e_y": last.get("e_y"), "max_abs_u": max(abs(u) for u in factory.u_hist)}
     planned = context.get("planned")
     if planned is None:
         reasons = [e["reason"] for e in controller.events]
@@ -269,11 +298,12 @@ def main():
     ap.add_argument("--accel-sigma", type=float, default=0.0, help="관측 가속도 백색 노이즈 [m/s²]")
     ap.add_argument("--accel-bias-sigma", type=float, default=0.0, help="관측 가속도 바이어스 [m/s²]")
     ap.add_argument("--accel-filter-tau", type=float, default=0.0, help="가속도 저역통과 시상수 [s]")
-    ap.add_argument("--predictor", choices=("measured", "setpoint", "setpoint_corrected", "oracle"),
+    ap.add_argument("--predictor", choices=("measured", "setpoint", "setpoint_corrected", "oracle", "guided", "guided_off"),
                     default="measured", help="기체 궤적 예측 입력")
     ap.add_argument("--correction-tau", type=float, default=0.5, help="setpoint_corrected 잔차 필터 [s]")
     ap.add_argument("--rate-error-rel", type=float, default=0.0, help="실제 율/명령 율 상대오차 σ")
     ap.add_argument("--onset-lag", type=float, default=0.0, help="실제 기동 시작 지연 [s]")
+    ap.add_argument("--guidance-gain", type=float, default=0.7, help="횡방향 유도 Newton 이득 k")
     ap.add_argument("--control-period", type=float, default=0.05)
     ap.add_argument("--base", help="기본 시나리오 JSON (없으면 내장 BASE)")
     ap.add_argument("--out")
@@ -288,7 +318,7 @@ def main():
     rows = []
     for i, case in enumerate(cases):
         rows.append(run_case(case, args.seed + i, noise, args.control_period, args.predictor,
-                             args.correction_tau, args.rate_error_rel, args.onset_lag))
+                             args.correction_tau, args.rate_error_rel, args.onset_lag, args.guidance_gain))
         print(f"\r{i+1}/{len(cases)}", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
     table = summarize(rows)
