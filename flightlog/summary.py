@@ -150,7 +150,7 @@ def summarize(path: Path) -> Extraction:
             if not receiver.poll(max(deadline - time.monotonic(), 0)):
                 return _unfinished(header, "timeout")
             try:
-                message = json.loads(receiver.recv_bytes(maxlength=MAX_RESULT_BYTES))
+                message = json.loads(receiver.recv_bytes(maxlength=MAX_RESULT_BYTES), parse_constant=_not_json)
             except EOFError:
                 worker_is_done = True
                 raise RuntimeError("요약 추출 프로세스가 결과 없이 끝났다") from None
@@ -168,14 +168,29 @@ def summarize(path: Path) -> Extraction:
         raise NotULogError(message["detail"])
     if message["stage"] == "failed":
         return _unfinished(header, "failed")
-    summary = {key: message["summary"].get(key) for key in SUMMARY_KEYS}
-    return Extraction(summary, bool(message["truncated"]), "ok")
+    return Extraction(_received(message["summary"]), bool(message["truncated"]), "ok")
 
 
 def _unfinished(header: dict, status: str) -> Extraction:
-    summary = dict.fromkeys(SUMMARY_KEYS)
-    summary.update((key, header.get(key)) for key in HEADER_KEYS)
-    return Extraction(summary, True, status)
+    return Extraction(_received({key: header.get(key) for key in HEADER_KEYS}), True, status)
+
+
+def _received(items: dict) -> dict:
+    """워커가 보낸 항목 가운데 요약에 드는 것만 받는다. 없는 항목은 `None`.
+
+    기체 UUID는 저장 경로에 쓰이므로 워커가 걸러 보냈더라도 여기서 다시 확인한다.
+    """
+    summary = {key: items.get(key) for key in SUMMARY_KEYS}
+    summary["vehicle_uuid"] = _plain_identifier(summary["vehicle_uuid"])
+    return summary
+
+
+def _plain_identifier(value) -> str | None:
+    return value if isinstance(value, str) and SAFE_VEHICLE_UUID.fullmatch(value) else None
+
+
+def _not_json(constant: str):
+    raise ValueError(f"JSON에 없는 값이다: {constant}")
 
 
 def stop_workers() -> None:
@@ -241,9 +256,13 @@ def _confine(memory_limit: int) -> None:
 
 
 def _send(sender, message: dict) -> None:
-    data = json.dumps(message).encode()
-    if len(data) > MAX_RESULT_BYTES:
-        print(f"요약 결과가 너무 크다 ({len(data)} 바이트)", file=sys.stderr)
+    """결과를 JSON으로 보낸다. JSON으로 쓸 수 없거나(NaN, 무한대) 너무 크면 실패했다고 보낸다."""
+    try:
+        data = json.dumps(message, allow_nan=False).encode()
+        if len(data) > MAX_RESULT_BYTES:
+            raise ValueError(f"{len(data)} 바이트")
+    except ValueError as error:
+        print(f"요약 결과를 보낼 수 없다: {error}", file=sys.stderr)
         data = json.dumps(_FAILED).encode()
     sender.send_bytes(data)
 
@@ -329,11 +348,8 @@ def _extract(path: str) -> tuple[dict, bool]:
 
 def _identity(ulog: ULog) -> dict:
     """파일 머리의 정보 메시지에서 나오는 항목 (`HEADER_KEYS`)."""
-    vehicle_uuid = ulog.msg_info_dict.get("sys_uuid")
-    if not (isinstance(vehicle_uuid, str) and SAFE_VEHICLE_UUID.fullmatch(vehicle_uuid)):
-        vehicle_uuid = None
     return {
-        "vehicle_uuid": vehicle_uuid,
+        "vehicle_uuid": _plain_identifier(ulog.msg_info_dict.get("sys_uuid")),
         "hardware": _info_text(ulog, "ver_hw"),
         "firmware_version": _firmware_version(ulog),
         "firmware_git_hash": _info_text(ulog, "ver_sw"),
@@ -477,17 +493,35 @@ def _min_battery_voltage(ulog: ULog) -> float | None:
     return round(float(voltage[mask].min()), 3) if mask.any() else None
 
 
+class _Events(PX4Events):
+    """pyulog는 로그에 든 이벤트 정의를 풀다가 난 예외를 삼키고 이벤트가 없는 것처럼 계속한다
+    (메모리 상한에 걸린 경우도 그렇다). 그러면 경고가 빠진 요약이 온전한 것으로 나가므로,
+    삼켜지기 전에 예외를 기억해 둔다.
+    """
+
+    failure: Exception | None = None
+
+    def _get_event_parser(self, ulog: ULog):
+        try:
+            return super()._get_event_parser(ulog)
+        except Exception as error:
+            self.failure = error
+            raise
+
+
 def _warning_messages(ulog: ULog) -> tuple[list[dict], int]:
     """경고 이상 수준의 메시지와, 수준과 무관하게 failsafe 를 언급하는 메시지. `(목록, 전체 건수)`.
 
     목록은 `MAX_MESSAGES` 건까지다. 넘으면 시간순으로 앞쪽 절반과 뒤쪽 절반을 남긴다
     (사고 직전의 메시지가 잘려 나가지 않게).
     """
-    events = PX4Events()
+    events = _Events()
     # pyulog 기본 동작은 로그에 이벤트 정의가 없으면 인터넷에서 내려받는다. 그러지 않게 막는다.
     # 정의가 없는 로그의 이벤트는 "[Unknown event with ID ...]" 로 나온다.
     events.set_default_json_definitions_cb(lambda _already_loaded: None)
     logged_events = events.get_logged_events(ulog)
+    if events.failure is not None:
+        raise events.failure
 
     # PX4는 이벤트로도 보내는 문장의 끝에 탭을 붙여 기록한다. 이벤트를 문장으로 풀 수 있으면
     # 그쪽만 써서 같은 내용이 두 번 나오지 않게 한다.

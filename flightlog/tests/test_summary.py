@@ -1,14 +1,20 @@
 """pyulog로 뽑는 요약. 기대값은 샘플 로그를 pyulog로 직접 열어 확인한 값이다."""
 
+import json
+import multiprocessing.forkserver
+import multiprocessing.util
 import os
+import struct
 import time
 import urllib.request
+from pathlib import Path
 
 import pytest
 
 from flightlog import summary as summary_module
-from flightlog.summary import NotULogError, summarize
+from flightlog.summary import MAX_RESULT_BYTES, NotULogError, stop_workers, summarize
 
+from . import crafted
 from .conftest import SAMPLE_NAMES, sample_bytes, sample_path
 
 SUMMARY_KEYS = {
@@ -24,6 +30,7 @@ SUMMARY_KEYS = {
     "max_speed_m_s",
     "min_battery_voltage_v",
     "messages",
+    "message_count",
     "dropout_count",
     "dropout_duration_s",
 }
@@ -40,6 +47,8 @@ def test_every_sample_yields_a_complete_summary(summaries, name):
 
     assert set(summary) == SUMMARY_KEYS
     assert truncated is False
+    assert summaries[name].status == "ok"
+    assert summary["message_count"] == len(summary["messages"])
     assert summary["hardware"]
     assert summary["firmware_git_hash"]
     assert summary["log_duration_s"] > 0
@@ -188,7 +197,10 @@ def test_events_are_decoded_without_duplicates(summaries):
 
 
 def test_event_decoding_never_downloads_definitions(monkeypatch):
-    """event 토픽은 있지만 이벤트 정의가 들어 있지 않은 로그. pyulog 기본 동작은 정의를 내려받는다."""
+    """event 토픽은 있지만 이벤트 정의가 들어 있지 않은 로그. pyulog 기본 동작은 정의를 내려받는다.
+
+    내려받기 시도를 이 프로세스에서 잡아야 하므로 워커를 띄우지 않고 추출 함수를 직접 부른다.
+    """
 
     attempts = []
 
@@ -198,7 +210,7 @@ def test_event_decoding_never_downloads_definitions(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
 
-    summary, _ = summarize(sample_path("sample_logging_tagged_and_default_params.ulg"))
+    summary, _ = summary_module._extract(str(sample_path("sample_logging_tagged_and_default_params.ulg")))
 
     assert attempts == []
     assert summary["messages"] == []
@@ -306,11 +318,13 @@ def test_extraction_over_time_limit_yields_null_summary_flagged_truncated(tmp_pa
     path = slow_log(tmp_path)
 
     started = time.monotonic()
-    summary, truncated = summarize(path)
+    result = summarize(path)
     elapsed = time.monotonic() - started
 
+    summary, truncated = result
     assert summary == dict.fromkeys(SUMMARY_KEYS)
     assert truncated is True
+    assert result.status == "timeout"
     assert elapsed < 5
 
 
@@ -352,3 +366,345 @@ def test_worker_failure_is_an_error_not_a_null_summary(tmp_path):
     """추출 프로세스가 결과 없이 죽은 것(여기서는 파일 대신 폴더를 줘서)은 시간 제한과 구별한다."""
     with pytest.raises(RuntimeError):
         summarize(tmp_path)
+
+
+# --- 추출이 끝까지 가지 못한 경우: 상태와 파일 머리의 항목 --------------------------------------
+
+IDENTITY = (
+    crafted.info("ver_hw", b"TEST_HW"),
+    crafted.info("sys_uuid", b"TESTUUID0001"),
+    crafted.info("ver_sw", b"0123abcd"),
+    crafted.info("ver_sw_release", struct.pack("<I", 0x010F00FF), "uint32_t"),
+)
+IDENTITY_ITEMS = {
+    "vehicle_uuid": "TESTUUID0001",
+    "hardware": "TEST_HW",
+    "firmware_version": "v1.15.0",
+    "firmware_git_hash": "0123abcd",
+}
+STATUS_FORMAT = crafted.format_definition("vehicle_status:uint64_t timestamp;uint8_t nav_state;")
+
+
+def nan_flight_mode_log() -> bytes:
+    """nav_state 가 실수 NaN 인 로그. 비행 모드를 정수로 바꾸다가 예외가 난다."""
+    return crafted.ulog(
+        *IDENTITY,
+        crafted.format_definition("vehicle_status:uint64_t timestamp;float nav_state;"),
+        crafted.subscription(0, "vehicle_status"),
+        crafted.data(0, struct.pack("<Qf", 1_000_000, float("nan"))),
+        crafted.data(0, struct.pack("<Qf", 2_000_000, 3.0)),
+    )
+
+
+def self_referential_log() -> bytes:
+    """자기 자신을 필드로 갖는 형식. pyulog가 필드를 펼치다가 재귀 한도에 걸린다."""
+    return crafted.ulog(
+        *IDENTITY,
+        crafted.format_definition("vehicle_status:uint64_t timestamp;vehicle_status inner;"),
+        crafted.subscription(0, "vehicle_status"),
+    )
+
+
+def nested_array_log() -> bytes:
+    """65535칸 배열을 세 겹으로 품은 형식. 펼치면 필드가 2.8e14 개다."""
+    return crafted.ulog(
+        *IDENTITY,
+        crafted.format_definition("vehicle_status:uint64_t timestamp;b[65535] x;"),
+        crafted.format_definition("b:c[65535] y;"),
+        crafted.format_definition("c:d[65535] z;"),
+        crafted.format_definition("d:uint8_t v;"),
+        crafted.subscription(0, "vehicle_status"),
+    )
+
+
+def written(tmp_path, content: bytes) -> Path:
+    path = tmp_path / "crafted.ulg"
+    path.write_bytes(content)
+    return path
+
+
+def assert_only_identity(result, status: str) -> None:
+    summary, truncated = result
+    assert result.status == status
+    assert truncated is True
+    assert summary == {**dict.fromkeys(SUMMARY_KEYS), **IDENTITY_ITEMS}
+
+
+@pytest.mark.parametrize("log", [nan_flight_mode_log, self_referential_log], ids=["nan", "self-reference"])
+def test_exception_during_extraction_gives_status_failed_and_keeps_header_items(tmp_path, log):
+    assert_only_identity(summarize(written(tmp_path, log())), "failed")
+
+
+def test_event_definitions_that_cannot_be_decoded_give_status_failed(tmp_path):
+    """pyulog는 이 오류를 삼키고 이벤트 없이 계속한다. 경고가 빠진 요약을 온전하다고 내면 안 된다."""
+    content = sample_bytes("sample_px4_events.ulg")
+    xz_magic = b"\xfd7zXZ\x00"
+    assert content.count(xz_magic) == 1
+
+    result = summarize(written(tmp_path, content.replace(xz_magic, b"broken")))
+
+    assert result.status == "failed"
+    assert tuple(result)[1] is True
+    assert result[0]["hardware"] == "PX4_SITL"
+    assert result[0]["messages"] is None
+
+
+def test_hitting_the_memory_limit_gives_status_failed(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLIGHTLOG_SUMMARY_MEMORY_MB", "64")
+
+    started = time.monotonic()
+    result = summarize(written(tmp_path, nested_array_log()))
+
+    assert_only_identity(result, "failed")
+    assert time.monotonic() - started < 1.5  # 시간 제한(2초)이 아니라 메모리 상한에 걸린 것이다
+
+
+def test_time_limit_after_the_header_keeps_header_items(tmp_path, short_time_limit):
+    """정의 구간은 온전하고 데이터 구간이 쓰레기인 로그."""
+    content = crafted.ulog(*IDENTITY, STATUS_FORMAT, crafted.subscription(0, "vehicle_status"), b"\xff" * 3_000_000)
+
+    assert_only_identity(summarize(written(tmp_path, content)), "timeout")
+
+
+def test_time_limit_inside_the_header_leaves_everything_null(tmp_path, short_time_limit):
+    """정의 구간부터 쓰레기라서 머리를 읽는 단계도 끝나지 못한다. 그 뒤에 있는 정보는 쓰지 못한다."""
+    content = crafted.ulog(b"\xff" * 3_000_000, *IDENTITY)
+
+    result = summarize(written(tmp_path, content))
+
+    assert result.status == "timeout"
+    assert tuple(result) == (dict.fromkeys(SUMMARY_KEYS), True)
+
+
+def test_log_without_any_trouble_has_header_items_and_status_ok(tmp_path):
+    content = crafted.ulog(*IDENTITY, STATUS_FORMAT)
+
+    result = summarize(written(tmp_path, content))
+
+    assert result.status == "ok"
+    assert tuple(result)[1] is False
+    assert {key: result[0][key] for key in IDENTITY_ITEMS} == IDENTITY_ITEMS
+
+
+# --- 워커가 보내는 결과 --------------------------------------------------------------------
+
+
+def send_pickled_result(path, sender, time_limit, memory_limit):
+    sender.send({"stage": "done", "summary": {}, "truncated": False})  # Connection.send 는 pickle 로 보낸다
+
+
+def send_oversized_result(path, sender, time_limit, memory_limit):
+    sender.send_bytes(b" " * (MAX_RESULT_BYTES + 1))
+
+
+def send_nan_result(path, sender, time_limit, memory_limit):
+    sender.send_bytes(b'{"stage": "done", "summary": {"max_altitude_m": NaN}, "truncated": false}')
+
+
+def send_unsafe_vehicle_uuid(path, sender, time_limit, memory_limit):
+    for stage in ({"stage": "header", "items": UNSAFE_ITEMS}, {"stage": "done", "summary": UNSAFE_ITEMS, "truncated": 0}):
+        sender.send_bytes(json.dumps(stage).encode())
+
+
+def send_unsafe_vehicle_uuid_then_fail(path, sender, time_limit, memory_limit):
+    for stage in ({"stage": "header", "items": UNSAFE_ITEMS}, {"stage": "failed"}):
+        sender.send_bytes(json.dumps(stage).encode())
+
+
+UNSAFE_ITEMS = {"vehicle_uuid": "../../../evil", "hardware": "TEST_HW", "not_a_summary_item": 1}
+
+
+@pytest.mark.parametrize("worker", [send_unsafe_vehicle_uuid, send_unsafe_vehicle_uuid_then_fail])
+def test_vehicle_uuid_from_the_worker_is_checked_again(monkeypatch, worker):
+    """저장 경로에 쓰이는 값이다. 워커가 걸러 보내기로 되어 있지만 받는 쪽도 믿지 않는다."""
+    monkeypatch.setattr(summary_module, "_extract_into", worker)
+
+    summary, _ = summarize(sample_path("sample_log_small.ulg"))
+
+    assert summary == {**dict.fromkeys(SUMMARY_KEYS), "hardware": "TEST_HW"}
+
+
+@pytest.mark.parametrize(
+    "worker, error",
+    [(send_pickled_result, ValueError), (send_oversized_result, OSError), (send_nan_result, ValueError)],
+)
+def test_result_that_is_not_bounded_json_is_refused(monkeypatch, worker, error):
+    """워커가 장악되어 약속과 다른 것을 보내도 받는 쪽은 JSON으로만, 정한 크기까지만 읽는다."""
+    monkeypatch.setattr(summary_module, "_extract_into", worker)
+
+    with pytest.raises(error):
+        summarize(sample_path("sample_log_small.ulg"))
+
+
+class RecordingSender:
+    def __init__(self):
+        self.sent = []
+
+    def send_bytes(self, data):
+        self.sent.append(data)
+
+
+def test_worker_sends_json_bytes():
+    sender = RecordingSender()
+
+    summary_module._send(sender, {"stage": "header", "items": {"hardware": "하드웨어"}})
+
+    assert [json.loads(data) for data in sender.sent] == [{"stage": "header", "items": {"hardware": "하드웨어"}}]
+
+
+@pytest.mark.parametrize("value", ["x" * MAX_RESULT_BYTES, float("nan"), float("inf")], ids=["huge", "nan", "inf"])
+def test_worker_reports_failure_instead_of_a_result_it_cannot_send(value):
+    sender = RecordingSender()
+
+    summary_module._send(sender, {"stage": "done", "summary": {"max_altitude_m": value}})
+
+    assert [json.loads(data) for data in sender.sent] == [{"stage": "failed"}]
+
+
+def report_confinement(sender, memory_limit):
+    """워커 안에서 `_confine` 을 건 뒤에 보이는 환경 변수와, 상한보다 큰 메모리를 잡을 수 있는지를 알린다."""
+    summary_module._confine(memory_limit)
+    try:
+        bytearray(2 * memory_limit)
+        allocated = True
+    except MemoryError:
+        allocated = False
+    within_limit = len(bytearray(memory_limit // 4))
+    sender.send((sorted(os.environ), allocated, within_limit))
+
+
+def test_worker_is_confined(monkeypatch):
+    """워커에는 저장소 키와 DB 주소가 보이지 않고, 메모리는 시작할 때보다 상한만큼만 더 쓸 수 있다."""
+    secrets = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "FLIGHTLOG_DATABASE_URL"]
+    for name in secrets:
+        monkeypatch.setenv(name, "secret")
+    monkeypatch.setenv("FLIGHTLOG_TEST_CANARY", "kept-out-too")
+    monkeypatch.setenv("UNRELATED_SETTING", "stays")
+    stop_workers()  # 워커는 forkserver의 환경을 물려받는다. 위 값들이 든 환경으로 다시 뜨게 한다
+    memory_limit = 64 * 1024 * 1024
+    receiver, sender = summary_module._WORKERS.Pipe(duplex=False)
+    worker = summary_module._WORKERS.Process(target=report_confinement, args=(sender, memory_limit))
+    try:
+        worker.start()
+        sender.close()
+        names, allocated_over_limit, allocated_within_limit = receiver.recv()
+        worker.join()
+    finally:
+        stop_workers()  # 비밀값을 물려받은 forkserver를 남기지 않는다
+
+    assert not [name for name in names if name.startswith(("AWS_", "FLIGHTLOG_"))]
+    assert "UNRELATED_SETTING" in names
+    assert allocated_over_limit is False
+    assert allocated_within_limit == memory_limit // 4
+
+
+def test_extraction_worker_is_started_confined(tmp_path, monkeypatch):
+    """`summarize` 가 띄우는 워커가 실제로 그 제한 아래에서 돈다: 상한을 낮추면 같은 입력의 결과가 달라진다."""
+    path = written(tmp_path, nested_array_log())
+    monkeypatch.setenv("FLIGHTLOG_SUMMARY_SECONDS_BASE", "0.5")
+    assert summarize(path).status == "timeout"  # 기본 상한(768 MB)에서는 시간 제한이 먼저 온다
+
+    monkeypatch.setenv("FLIGHTLOG_SUMMARY_MEMORY_MB", "16")
+    assert summarize(path).status == "failed"
+
+
+# --- 요약에 싣는 글자 ---------------------------------------------------------------------
+
+
+def test_messages_are_capped_and_counted(tmp_path):
+    warnings = [crafted.logged(i * 1000, b"warning %d" % i) for i in range(250)]
+    content = crafted.ulog(STATUS_FORMAT, *warnings, crafted.logged(5, b"just info", level=6))
+
+    summary, truncated = summarize(written(tmp_path, content))
+
+    assert truncated is False
+    assert summary["message_count"] == 250
+    texts = [message["text"] for message in summary["messages"]]
+    assert texts == [f"warning {i}" for i in range(100)] + [f"warning {i}" for i in range(150, 250)]
+
+
+def test_message_cap_is_not_applied_at_exactly_the_cap(tmp_path):
+    warnings = [crafted.logged(i * 1000, b"warning %d" % i) for i in range(200)]
+
+    summary, _ = summarize(written(tmp_path, crafted.ulog(STATUS_FORMAT, *warnings)))
+
+    assert summary["message_count"] == 200
+    assert [message["text"] for message in summary["messages"]] == [f"warning {i}" for i in range(200)]
+
+
+def test_message_text_is_cleaned_and_cut(tmp_path):
+    content = crafted.ulog(
+        STATUS_FORMAT,
+        crafted.logged(1000, b"motor\x00 failure"),
+        crafted.logged(2000, b"x" * 2000),
+    )
+
+    summary, _ = summarize(written(tmp_path, content))
+
+    assert [message["text"] for message in summary["messages"]] == ["motor failure", "x" * 500]
+
+
+def test_header_strings_are_cleaned_and_cut(tmp_path):
+    content = crafted.ulog(
+        crafted.info("ver_hw", b"PX4\x00_FMU\x00"),
+        crafted.info("ver_sw", b"a" * 300),
+        crafted.info("sys_uuid", b"UUID0001"),
+        STATUS_FORMAT,
+    )
+
+    summary, _ = summarize(written(tmp_path, content))
+
+    assert summary["hardware"] == "PX4_FMU"
+    assert summary["firmware_git_hash"] == "a" * 100
+    assert summary["vehicle_uuid"] == "UUID0001"
+
+
+@pytest.mark.parametrize(
+    "sys_uuid",
+    [b"../../../evil", b"with space", b"a/b", b"nul\x00inside", b"x" * 65, "한글".encode()],
+    ids=["dots", "space", "slash", "nul", "too-long", "non-ascii"],
+)
+def test_vehicle_uuid_that_is_not_a_plain_identifier_is_null(tmp_path, sys_uuid):
+    content = crafted.ulog(crafted.info("sys_uuid", sys_uuid), crafted.info("ver_hw", b"TEST_HW"), STATUS_FORMAT)
+
+    summary, _ = summarize(written(tmp_path, content))
+
+    assert summary["vehicle_uuid"] is None
+    assert summary["hardware"] == "TEST_HW"
+
+
+# --- 덧붙인 데이터 ------------------------------------------------------------------------
+
+
+def test_log_cut_where_its_last_appended_data_starts_is_flagged_truncated(tmp_path):
+    """덧붙인 데이터가 있다고 알린 위치에서 정확히 끝난 파일. 메시지 중간에서 끊긴 곳은 없다."""
+    content = sample_bytes("sample_appended_multiple.ulg")
+    last_offset = 469_281  # 플래그 메시지에 적힌 마지막 덧붙임 위치 (pyulog로 확인)
+
+    _, truncated = summarize(written(tmp_path, content[:last_offset]))
+
+    assert truncated is True
+
+
+# --- 서비스를 내릴 때 --------------------------------------------------------------------
+
+
+def test_stop_workers_leaves_no_forkserver_or_temp_dir_and_workers_start_again():
+    summarize(sample_path("sample_log_small.ulg"))
+    forkserver_pid = multiprocessing.forkserver._forkserver._forkserver_pid
+    temp_dir = Path(multiprocessing.util.get_temp_dir())
+    assert forkserver_pid and temp_dir.is_dir()
+
+    stop_workers()
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(forkserver_pid, 0)
+    assert not temp_dir.exists()
+
+    summary, truncated = summarize(sample_path("sample_log_small.ulg"))
+    assert summary["hardware"] and truncated is False
+
+
+def test_stop_workers_before_any_extraction_does_nothing():
+    stop_workers()
+    stop_workers()

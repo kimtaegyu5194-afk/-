@@ -13,9 +13,9 @@ def message(kind: bytes, payload: bytes) -> bytes:
     return struct.pack("<HB", len(payload), kind[0]) + payload
 
 
-def info(key: str, value: bytes) -> bytes:
-    """글자 정보 메시지. `key` 는 "ver_hw" 같은 이름."""
-    declaration = f"char[{len(value)}] {key}".encode()
+def info(key: str, value: bytes, value_type: str | None = None) -> bytes:
+    """정보 메시지. `key` 는 "ver_hw" 같은 이름. `value_type` 을 주지 않으면 글자(char 배열)다."""
+    declaration = f"{value_type or f'char[{len(value)}]'} {key}".encode()
     return message(b"I", bytes([len(declaration)]) + declaration + value)
 
 

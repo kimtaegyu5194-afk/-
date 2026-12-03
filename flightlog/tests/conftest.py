@@ -33,12 +33,13 @@ def sample_bytes(name: str) -> bytes:
     return sample_path(name).read_bytes()
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(autouse=True)
 def multiprocessing_temp_dir():
     """multiprocessing이 쓰는 임시 폴더(요약 추출 프로세스를 띄우는 소켓이 놓인다)를 미리 만든다.
 
     처음 쓸 때 `tempfile.tempdir` 아래에 생기므로, 그대로 두면 `upload_tmp_dir` 로 바꿔 둔 폴더에
-    생겨서 "업로드 임시 파일이 남지 않았다"는 확인을 흐린다.
+    생겨서 "업로드 임시 파일이 남지 않았다"는 확인을 흐린다. 서비스를 내리는 테스트가 이 폴더를
+    지우므로 (`summary.stop_workers`) 테스트마다 확인한다.
     """
     multiprocessing.util.get_temp_dir()
 

@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from .config import Settings
 from .db import Base, FlightLog
 from .storage import build_storage
-from .summary import NotULogError, summarize, stop_workers
+from .summary import NotULogError, stop_workers, summarize
 from .upload import ReceivedUpload, receive_upload
 
 DOWNLOAD_CHUNK_BYTES = 1024 * 1024
@@ -96,7 +96,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         yield
-        upload_threads.shutdown(wait=False)
         stop_workers()
 
     # API 문서 화면과 OpenAPI 스키마는 내지 않는다. 로그인 없이 열려 있는 서비스다.

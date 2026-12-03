@@ -56,6 +56,16 @@ def test_delete_removes_object(storage, source):
         read_all(storage, KEY)
 
 
+def test_exists_tells_whether_the_object_is_stored(storage, source):
+    assert storage.exists(KEY) is False
+
+    storage.save(KEY, source)
+    assert storage.exists(KEY) is True
+
+    storage.delete(KEY)
+    assert storage.exists(KEY) is False
+
+
 def test_open_missing_object_raises(storage):
     with pytest.raises(FileNotFoundError):
         read_all(storage, KEY)
