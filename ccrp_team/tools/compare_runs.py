@@ -16,6 +16,9 @@ def load(path):
 
 def summary(rows, label):
     launched = [r for r in rows if r["launched"]]
+    if not launched:
+        print(f"{label:<10} 투하 0/{len(rows)}")
+        return
     radii = sorted(r["truth"]["radius"] for r in launched)
     hits = sum(r["truth"]["hit"] for r in launched)
     strict = sum(abs(r["truth"]["e_along"]) <= 0.4 and abs(r["truth"]["e_across"]) <= 0.4 for r in launched)
