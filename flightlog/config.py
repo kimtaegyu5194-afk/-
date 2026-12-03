@@ -15,7 +15,7 @@
 | `FLIGHTLOG_AUTH` | 로그인 확인 방식: `groupware` 또는 `none` | 없음 (필수) |
 | `FLIGHTLOG_AUTH_SESSION_URL` | `groupware` 일 때 그룹웨어의 세션 확인 주소 (`.../api/auth/session`) | 없음 (`groupware` 이면 필수) |
 | `FLIGHTLOG_LOGIN_URL` | 로그인하지 않은 사람이 화면을 열었을 때 보낼 주소 | 없음 (401로 답한다) |
-| `FLIGHTLOG_ALLOWED_ORIGIN` | 올리기 요청을 받아 줄 출처. 예: `https://www.skyed.net` | 없음 (확인하지 않는다) |
+| `FLIGHTLOG_ALLOWED_ORIGIN` | 올리기 요청을 받아 줄 출처. 예: `https://www.skyed.net` | 없음 (`groupware` 이면 필수) |
 
 `FLIGHTLOG_AUTH` 에는 기본값이 없다. 빠뜨린 채 띄워서 로그인 없이 열리는 일이 없게 하려는 것이다.
 
@@ -82,10 +82,10 @@ class Settings:
     storage: str
     local_dir: Path | None
     s3_bucket: str | None
+    auth: str  # 기본값을 두지 않는다. 직접 만들 때도 로그인 확인 여부를 적어야 한다
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES
     max_concurrent_uploads: int = DEFAULT_MAX_CONCURRENT_UPLOADS
     max_summary_workers: int = DEFAULT_MAX_SUMMARY_WORKERS
-    auth: str = "none"
     auth_session_url: str | None = None
     login_url: str | None = None
     allowed_origin: str | None = None
@@ -110,11 +110,16 @@ class Settings:
 
         auth = env.get("FLIGHTLOG_AUTH")
         auth_session_url = env.get("FLIGHTLOG_AUTH_SESSION_URL") or None
+        allowed_origin = (env.get("FLIGHTLOG_ALLOWED_ORIGIN") or "").rstrip("/") or None
         if auth == "groupware":
             if not auth_session_url:
                 raise ValueError("FLIGHTLOG_AUTH=groupware 이면 FLIGHTLOG_AUTH_SESSION_URL 이 필요하다")
             if not auth_session_url.startswith(("http://", "https://")):
                 raise ValueError("FLIGHTLOG_AUTH_SESSION_URL 은 http:// 또는 https:// 로 시작해야 한다")
+            # 쿠키로 로그인을 확인하므로, 같은 회사의 다른 사이트(예: cloud.skyed.net)가 사용자의 브라우저로
+            # 올리기 요청을 보내지 못하게 출처를 반드시 정한다.
+            if not allowed_origin:
+                raise ValueError("FLIGHTLOG_AUTH=groupware 이면 FLIGHTLOG_ALLOWED_ORIGIN 이 필요하다")
         elif auth != "none":
             raise ValueError(f"FLIGHTLOG_AUTH 를 groupware 또는 none 으로 정해야 한다: {auth!r}")
 
@@ -135,5 +140,5 @@ class Settings:
             auth=auth,
             auth_session_url=auth_session_url,
             login_url=env.get("FLIGHTLOG_LOGIN_URL") or None,
-            allowed_origin=(env.get("FLIGHTLOG_ALLOWED_ORIGIN") or "").rstrip("/") or None,
+            allowed_origin=allowed_origin,
         )

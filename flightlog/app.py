@@ -48,6 +48,31 @@ PAGE_HEADERS = {
 log = logging.getLogger("flightlog")
 
 
+class _CommonHeaders:
+    """모든 응답에 붙이는 헤더. 기록 내용(API, 내려받기)은 브라우저나 중간 장비가 저장해 두지 않게 한다."""
+
+    def __init__(self, app):
+        self._app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self._app(scope, receive, send)
+        private = not scope["path"].startswith("/static/")
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = [(name, value) for name, value in message.get("headers", [])]
+                names = {name.lower() for name, _ in headers}
+                if b"x-content-type-options" not in names:
+                    headers.append((b"x-content-type-options", b"nosniff"))
+                if private and b"cache-control" not in names:
+                    headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self._app(scope, receive, send_with_headers)
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -77,6 +102,7 @@ def to_json(log: FlightLog, with_messages: bool = True) -> dict:
         "original_filename": log.original_filename,
         "size_bytes": log.size_bytes,
         "uploaded_at": log.uploaded_at.replace(tzinfo=timezone.utc).isoformat(),
+        "uploaded_by": log.uploaded_by,
         "vehicle_uuid": log.vehicle_uuid,
         "pilot": log.pilot,
         "project": log.project,
@@ -119,9 +145,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def require_user(request: Request) -> User | None:
         """모든 경로 앞에서 돈다. 업로드 본문을 받기 전이다."""
-        origin = request.headers.get("origin")
-        if settings.allowed_origin and request.method == "POST" and origin and origin != settings.allowed_origin:
-            raise HTTPException(403, "다른 사이트에서 보낸 요청은 받지 않는다")
+        if settings.allowed_origin and request.method == "POST":
+            # 브라우저는 POST에 Origin 을 붙인다. Origin 이 없으면 브라우저가 따로 알려 주는 Sec-Fetch-Site 를 본다.
+            # 둘 다 없는 요청(curl 같은 도구)은 다른 사이트가 사용자의 브라우저를 시켜 보낸 것이 아니다.
+            origin = request.headers.get("origin")
+            fetch_site = request.headers.get("sec-fetch-site")
+            if (origin and origin != settings.allowed_origin) or (
+                not origin and fetch_site and fetch_site not in ("same-origin", "none")
+            ):
+                raise HTTPException(403, "다른 사이트에서 보낸 요청은 받지 않는다")
         if auth is None:
             return None
         try:
@@ -146,6 +178,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # 화면의 스크립트와 스타일. 기록 내용이 들어 있지 않아 로그인 없이 준다.
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    app.add_middleware(_CommonHeaders)
 
     def run_in_upload_thread(function, *args):
         return asyncio.get_running_loop().run_in_executor(upload_threads, function, *args)
@@ -157,7 +190,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except NotULogError as error:
             raise HTTPException(400, f"ULog 파일이 아니다: {error}") from error
 
-    def register(upload: ReceivedUpload) -> tuple[dict, bool]:
+    def register(upload: ReceivedUpload, uploaded_by: str | None) -> tuple[dict, bool]:
         """받은 파일을 등록한다. `(비행기록, 새로 저장했는지)` 를 돌려준다."""
         if upload.size == 0:
             raise HTTPException(400, "빈 파일이다")
@@ -177,6 +210,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             original_filename=upload.filename,
             size_bytes=upload.size,
             uploaded_at=_naive_utc(now),
+            uploaded_by=uploaded_by,
             vehicle_uuid=summary["vehicle_uuid"],
             truncated=truncated,
             summary_status=extraction.status,
@@ -234,10 +268,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             session.commit()
         return log
 
-    def register_and_clean_up(upload: ReceivedUpload) -> tuple[dict, bool]:
+    def register_and_clean_up(upload: ReceivedUpload, uploaded_by: str | None) -> tuple[dict, bool]:
         # 정리를 이 스레드에서 한다. 기다리던 요청이 취소되어도 이 함수는 끝까지 돌기 때문이다.
         try:
-            return register(upload)
+            return register(upload, uploaded_by)
         finally:
             upload.path.unlink(missing_ok=True)
             upload_slots.release()
@@ -259,7 +293,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"auth": settings.auth, "name": user.name if user else None, "email": user.email if user else None}
 
     @app.post("/api/logs")
-    async def upload_log(request: Request, response: Response) -> dict:
+    async def upload_log(request: Request, response: Response, user: User | None = Depends(require_user)) -> dict:
         """multipart 업로드. 새로 저장하면 201, 이미 있는 파일(SHA-256 동일)이면 200과 기존 기록.
 
         동시에 받는 업로드 수를 넘으면 본문을 받지 않고 503.
@@ -273,7 +307,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except BaseException:
             upload_slots.release()
             raise
-        log, created = await run_in_upload_thread(register_and_clean_up, upload)
+        # 올린 사람은 그룹웨어가 알려 준 값이다. 화면에서 고칠 수 있는 `pilot` 과 달리 올린 사람이 정하지 못한다.
+        uploaded_by = (user.email or user.name) if user else None
+        log, created = await run_in_upload_thread(register_and_clean_up, upload, uploaded_by)
         response.status_code = 201 if created else 200
         return log
 

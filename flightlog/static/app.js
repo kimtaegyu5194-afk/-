@@ -131,6 +131,7 @@ async function openDetail(logId) {
   const fields = [
     ["상태", label],
     ["올린 시각", localTime(log.uploaded_at)],
+    ["올린 사람", shown(log.uploaded_by)],
     ["파일 크기", megabytes(log.size_bytes)],
     ["기체 UUID", shown(log.vehicle_uuid)],
     ["하드웨어", shown(summary.hardware)],

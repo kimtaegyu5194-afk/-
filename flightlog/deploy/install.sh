@@ -3,6 +3,7 @@
 # 묶음을 푼 폴더에서 root로 실행한다:  sudo bash flightlog/deploy/install.sh
 # 다시 실행해도 된다. 설정 파일(/etc/flightlog/flightlog.env)과 저장된 기록은 건드리지 않는다.
 set -euo pipefail
+umask 022   # root의 umask가 좁아도 flightlog 계정이 프로그램을 읽을 수 있게 한다
 
 APP=/opt/flightlog
 DATA=/var/lib/flightlog
@@ -12,6 +13,11 @@ SOURCE=$(dirname "$HERE")   # 묶음 안의 flightlog 폴더
 
 if [ "$(id -u)" != 0 ]; then
     echo "root로 실행해야 합니다: sudo bash $0" >&2
+    exit 1
+fi
+if [ ! -f "$SOURCE/app.py" ] || [ ! -f "$SOURCE/requirements.txt" ]; then
+    echo "묶음 안의 flightlog 폴더를 찾지 못했습니다: $SOURCE" >&2
+    echo "묶음을 푼 그대로 두고 실행해야 합니다: sudo bash flightlog/deploy/install.sh" >&2
     exit 1
 fi
 if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
@@ -29,16 +35,17 @@ install -d -o root -g root -m 755 "$APP"
 install -d -o root -g flightlog -m 750 "$CONF"
 install -d -o flightlog -g flightlog -m 750 "$DATA" "$DATA/ulog" "$DATA/tmp"
 
-echo "2/5 프로그램 복사 ($APP/flightlog)"
+echo "2/5 파이썬 패키지 설치 (인터넷 연결이 필요합니다)"
+# 패키지 설치가 실패하면 여기서 멈춘다. 돌고 있는 프로그램은 아직 바꾸지 않았다.
+[ -x "$APP/.venv/bin/python" ] || python3 -m venv "$APP/.venv"
+"$APP/.venv/bin/pip" install --quiet --disable-pip-version-check -r "$SOURCE/requirements.txt"
+
+echo "3/5 프로그램 복사 ($APP/flightlog)"
 rm -rf "$APP/flightlog.new"
 cp -r "$SOURCE" "$APP/flightlog.new"
 rm -rf "$APP/flightlog.new/tests" "$APP/flightlog.new/.venv" "$APP/flightlog.new/__pycache__"
 rm -rf "$APP/flightlog"
 mv "$APP/flightlog.new" "$APP/flightlog"
-
-echo "3/5 파이썬 패키지 설치 (인터넷 연결이 필요합니다)"
-[ -x "$APP/.venv/bin/python" ] || python3 -m venv "$APP/.venv"
-"$APP/.venv/bin/pip" install --quiet --disable-pip-version-check -r "$APP/flightlog/requirements.txt"
 
 echo "4/5 설정 파일"
 if [ -f "$CONF/flightlog.env" ]; then

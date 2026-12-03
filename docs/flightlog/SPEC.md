@@ -155,7 +155,13 @@ Apache가 경로별로 넘겨준다. 로그인 세션을 앱끼리 공유하는�
     이름이 `__Secure-next-auth.*` 다 (NextAuth v4). `Path=/` 이므로 `/groupware/flight-logs/` 에도 쿠키가 온다.
   - 로그인하지 않았으면 API는 401, 화면은 `FLIGHTLOG_LOGIN_URL` 로 303. 그룹웨어에 닿지 못하면 503 (열어 주지 않는다).
   - `FLIGHTLOG_AUTH` 에는 기본값이 없다 (`groupware` 또는 `none`). 빠뜨리면 시작하지 않는다.
-  - `FLIGHTLOG_ALLOWED_ORIGIN` 을 주면 `Origin` 이 다른 POST를 403으로 거절한다.
+  - `FLIGHTLOG_ALLOWED_ORIGIN` 은 `groupware` 일 때 필수다. `Origin` 이 다른 POST와, `Origin` 없이
+    `Sec-Fetch-Site` 가 `same-origin`·`none` 이 아닌 POST를 403으로 거절한다. `SameSite=Lax` 는
+    `cloud.skyed.net` 같은 형제 하위 도메인을 막지 못하기 때문이다.
+  - 로그인하지 않은 쿠키도 10초 기억한다. 그룹웨어에 동시에 묻는 수는 8개까지이고 넘으면 바로 503이다.
+    프록시 환경 변수를 따르지 않고, 리다이렉트를 따라가지 않는다.
+  - 올린 사람(`uploaded_by`)을 그룹웨어가 알려 준 이메일(없으면 이름)로 남긴다. 응답에도 나간다.
+  - 모든 응답에 `X-Content-Type-Options: nosniff`, 정적 파일이 아닌 응답에 `Cache-Control: no-store`.
 - 화면 (`flightlog/static/`): 올리기, 목록(기체 UUID·조종자·프로젝트로 거르기), 상세, 원본 내려받기.
   상대 주소만 써서 어떤 경로 아래에 붙여도 돈다. 외부 자원을 불러오지 않고 CSP `default-src 'self'` 를 건다.
   서버에서 온 글자는 `textContent` 로만 넣는다.
@@ -167,7 +173,12 @@ Apache가 경로별로 넘겨준다. 로그인 세션을 앱끼리 공유하는�
 로그인한 세션의 `user` 에 `name` 이 들어 있다. 하위 앱(`drone-inventory`, `task-tracker`)의 로그인과 무관하게
 그룹웨어 본체의 세션만 본다.
 
-시험하지 못한 것: 실제 그룹웨어 계정으로 로그인한 상태, systemd로 띄우는 것, 회사 서버의 실제 Apache 설정.
+시험하지 못한 것: 실제 그룹웨어 계정으로 로그인한 상태, systemd로 띄우는 것(유닛의 권한 줄이기 설정 포함),
+회사 서버의 실제 Apache 설정.
+
+보안 검토(`flightlog-reviewer`, 1회)에서 남긴 것: 파이썬 패키지 버전 잠금 파일이 없다. curl의
+`Expect: 100-continue` 업로드가 일찍 거절되면 Apache가 500으로 바꾼다 (브라우저는 해당 없음).
+검토 뒤에 고친 내용은 다시 검토받지 않았다.
 
 아직 만들지 않은 것: Flight Review 연결과 그 앞의 인증 프록시, 사람·부서별 권한, 회사 클라우드 저장,
 그룹웨어 메뉴의 링크 (그룹웨어 쪽 작업).

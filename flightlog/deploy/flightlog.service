@@ -7,12 +7,28 @@ User=flightlog
 Group=flightlog
 WorkingDirectory=/opt/flightlog
 EnvironmentFile=/etc/flightlog/flightlog.env
+# 지난번에 올리다 끊긴 임시 파일을 치운다
+ExecStartPre=/usr/bin/find /var/lib/flightlog/tmp -mindepth 1 -delete
 ExecStart=/opt/flightlog/.venv/bin/uvicorn flightlog.app:create_app --factory --host 127.0.0.1 --port 8090
 Restart=on-failure
 RestartSec=5
+
+# 권한 줄이기. 이 서비스는 올라온 이진 파일을 해석하므로 /var/lib/flightlog 밖에는 쓰지 못하게 한다.
+# 서비스가 뜨지 않으면 이 아래 줄들을 지우고 다시 시작해 본다 (deploy/README.md "문제가 생기면").
+UMask=0027
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=full
+PrivateDevices=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/flightlog
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
 
 [Install]
 WantedBy=multi-user.target

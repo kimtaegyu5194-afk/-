@@ -8,7 +8,7 @@ PX4 비행기록 파일(`.ulg`)을 받아 원본을 보관하고, 기체 번호�
 
 ## 지금 상태
 
-- 올리기, 보관, 요약, 목록·상세 조회, 원본 내려받기와 그 화면을 만들고 검증했다. 자동 테스트 409개가 통과한다.
+- 올리기, 보관, 요약, 목록·상세 조회, 원본 내려받기와 그 화면을 만들고 검증했다. 자동 테스트 417개가 통과한다.
 - 그룹웨어 로그인 확인이 들어 있다 (`FLIGHTLOG_AUTH=groupware`). 실제 그룹웨어 계정으로는 아직 시험하지 못했다.
 - `FLIGHTLOG_AUTH=none` 으로 띄우면 **로그인 확인이 없다.** 주소를 아는 사람은 누구나 올리고 내려받을 수 있으므로
   서버 자신(`127.0.0.1`)에서만 열어 둔다.
@@ -96,7 +96,7 @@ curl http://127.0.0.1:8000/api/logs
 | `FLIGHTLOG_AUTH` | 없음 (필수) | `groupware` (그룹웨어 로그인 확인) 또는 `none` (확인 없음). 빠뜨리면 시작하지 않는다 |
 | `FLIGHTLOG_AUTH_SESSION_URL` | 없음 | `groupware` 일 때 그룹웨어의 세션 확인 주소 |
 | `FLIGHTLOG_LOGIN_URL` | 없음 | 로그인하지 않은 사람이 화면을 열면 보낼 주소 |
-| `FLIGHTLOG_ALLOWED_ORIGIN` | 없음 | 올리기 요청을 받아 줄 출처. 예: `https://www.skyed.net` |
+| `FLIGHTLOG_ALLOWED_ORIGIN` | 없음 | 올리기 요청을 받아 줄 출처. 예: `https://www.skyed.net`. `groupware` 이면 필수 |
 | `FLIGHTLOG_DATABASE_URL` | 없음 (필수) | DB 주소. 예: `sqlite:///data/flightlog.db` |
 | `FLIGHTLOG_STORAGE` | `local` | `local` (서버 폴더) 또는 `s3` (S3 호환 저장소) |
 | `FLIGHTLOG_LOCAL_DIR` | 없음 | `local` 일 때 원본을 두는 폴더 |

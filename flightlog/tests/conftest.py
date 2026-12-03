@@ -88,6 +88,7 @@ def storage_dir(tmp_path) -> Path:
 def make_settings(tmp_path, storage_dir):
     def make(**overrides) -> Settings:
         values = {
+            "auth": "none",
             "storage": "local",
             "local_dir": storage_dir,
             "s3_bucket": None,
