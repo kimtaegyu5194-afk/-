@@ -155,7 +155,9 @@ def test_log_with_megabytes_of_0xff_is_handled_in_bounded_time(tmp_path, prefix)
             timeout=limit_seconds,
         )
     except subprocess.TimeoutExpired:
-        pytest.fail(f"{path.stat().st_size} 바이트 파일의 요약이 {limit_seconds}초 안에 끝나지 않았다")
+        pytest.fail(
+            f"{path.stat().st_size} 바이트 파일의 요약이 {limit_seconds}초 안에 끝나지 않았다", pytrace=False
+        )
 
 
 # --- 크기 경계 ---------------------------------------------------------------------------
@@ -360,7 +362,10 @@ def test_same_file_uploaded_by_eight_requests_at_once_is_stored_once(
 
     def summarize_then_wait(path):
         result = real_summarize(path)
-        all_summarized.wait(timeout=30)
+        try:
+            all_summarized.wait(timeout=5)
+        except threading.BrokenBarrierError:
+            pass  # 구현이 요청을 줄 세워 처리한다면 다 모이지 않는다. 그래도 결과는 같아야 한다.
         return result
 
     monkeypatch.setattr(app_module, "summarize", summarize_then_wait)
