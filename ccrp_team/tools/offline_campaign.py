@@ -148,7 +148,7 @@ def apply_tracking_error(case, rng, rate_error_rel, onset_lag):
 
 
 def run_case(case, seed, noise, control_period, predictor="measured", correction_tau=0.0,
-             rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7):
+             rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7, guidance_options=None):
     command = case["scenario"]["carrier"]["motion"]          # 명령 = 캠페인이 계획한 기동
     t0 = case["scenario"]["carrier"].get("time", 0.0)
     guided = predictor.startswith("guided")
@@ -191,7 +191,7 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
             math.radians(command.get("yaw_rate_deg_s", 0.0)), math.radians(command.get("pitch_rate_deg_s", 0.0)),
             scenario.solver, estimated, scenario.target, scenario.terrain, scenario.delta_v,
             scenario.raw.get("lab_release_window"), correction_tau, onset_lag,
-            gain=guidance_gain, enabled=(predictor == "guided"))
+            gain=guidance_gain, enabled=(predictor == "guided"), **(guidance_options or {}))
     elif predictor == "oracle":
         # 대조군: 참값 기동을 완벽히 아는 예측기 (관측 시각 이후 참값 궤적 그대로)
         factory = lambda obs, h: scenario.carrier                            # noqa: E731
@@ -216,7 +216,8 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
     if guided:
         last = factory.log[-1] if factory.log else {}
         row["guidance"] = {"u_final": factory.u, "frozen": factory.frozen, "updates": len(factory.u_hist) - 1,
-                           "last_e_y": last.get("e_y"), "max_abs_u": max(abs(u) for u in factory.u_hist)}
+                           "last_e_y": last.get("e_y"), "max_abs_u": max(abs(u) for u in factory.u_hist),
+                           "last_update_t": factory.u_hist_t[-1] if len(factory.u_hist_t) > 1 else None}
     planned = context.get("planned")
     if planned is None:
         reasons = [e["reason"] for e in controller.events]
@@ -234,6 +235,8 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
         out[name] = {"status": status, "e_along": along, "e_across": across,
                      "radius": math.hypot(along, across),
                      "hit": status == "target" and target.contains(arrival.position)}
+    if guided and row["guidance"]["last_update_t"] is not None:
+        row["guidance"]["last_update_before_release_s"] = planned.time - row["guidance"]["last_update_t"]
     row.update(launched=True, release_time=planned.time, ideal=out["ideal"], truth=out["truth"],
                forecast_pos_err=(planned.position - truth.position).norm(),
                forecast_vel_err=(planned.velocity - truth.velocity - scenario.delta_v).norm(),
@@ -304,6 +307,9 @@ def main():
     ap.add_argument("--rate-error-rel", type=float, default=0.0, help="실제 율/명령 율 상대오차 σ")
     ap.add_argument("--onset-lag", type=float, default=0.0, help="실제 기동 시작 지연 [s]")
     ap.add_argument("--guidance-gain", type=float, default=0.7, help="횡방향 유도 Newton 이득 k")
+    ap.add_argument("--guidance-deadband", type=float, default=0.03, help="선회 구간 불감대 [m]")
+    ap.add_argument("--guidance-deadband-straight", type=float, default=None, help="직선 구간 불감대 [m]")
+    ap.add_argument("--guidance-freeze", type=float, default=0.35, help="u 동결 t_go [s]")
     ap.add_argument("--control-period", type=float, default=0.05)
     ap.add_argument("--base", help="기본 시나리오 JSON (없으면 내장 BASE)")
     ap.add_argument("--out")
@@ -318,7 +324,10 @@ def main():
     rows = []
     for i, case in enumerate(cases):
         rows.append(run_case(case, args.seed + i, noise, args.control_period, args.predictor,
-                             args.correction_tau, args.rate_error_rel, args.onset_lag, args.guidance_gain))
+                             args.correction_tau, args.rate_error_rel, args.onset_lag, args.guidance_gain,
+                             {"deadband": args.guidance_deadband,
+                              "deadband_straight": args.guidance_deadband_straight,
+                              "t_freeze": args.guidance_freeze}))
         print(f"\r{i+1}/{len(cases)}", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
     table = summarize(rows)

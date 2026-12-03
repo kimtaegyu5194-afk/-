@@ -117,7 +117,8 @@ class GuidedSetpointPredictor:
 
     def __init__(self, truth, t_on, t_off, yaw_c, pitch_c, solver, dynamics, target, terrain, delta_v,
                  release_window=None, correction_tau=0.5, assumed_lag=0.1, gain=0.7, u_max=0.15,
-                 step_max=0.05, delta_u=0.01, deadband=0.03, t_freeze=0.35, enabled=True):
+                 step_max=0.05, delta_u=0.01, deadband=0.03, t_freeze=0.35, enabled=True,
+                 deadband_straight=None):
         self.truth = truth
         self.t_on, self.t_off, self.yaw_c, self.pitch_c = t_on, t_off, yaw_c, pitch_c
         cfg = replace(solver.config, enforce_arrival_limits=False)
@@ -127,12 +128,18 @@ class GuidedSetpointPredictor:
         self.tau, self.lag = correction_tau, assumed_lag
         self.gain, self.u_max, self.step_max, self.delta_u = gain, u_max, step_max, delta_u
         self.deadband, self.t_freeze, self.enabled = deadband, t_freeze, enabled
+        # 공칭 선회가 없는 구간(직선)의 불감대. None 이면 deadband 와 같음.
+        self.deadband_straight = deadband if deadband_straight is None else deadband_straight
         self.u = 0.0
         self.u_hist_t, self.u_hist = [-math.inf], [0.0]
         self.r_yaw = self.r_pitch = 0.0
         self.last_t = None
         self.frozen = False
         self.log = []
+
+    def _deadband_at(self, t):
+        turning = self.t_on <= t < self.t_off and abs(self.yaw_c) > 1e-9
+        return self.deadband if turning else self.deadband_straight
 
     def command_at(self, t):
         active = self.t_on <= t < self.t_off
@@ -183,7 +190,7 @@ class GuidedSetpointPredictor:
             if e0 is not None:
                 if t_go is not None and t_go < self.t_freeze:
                     self.frozen = True
-                elif abs(e0) > self.deadband:
+                elif abs(e0) > self._deadband_at(t):
                     e1, _ = self._lateral_error(state, horizon, self.u + self.delta_u)
                     if e1 is not None and abs(e1 - e0) > 1e-6:
                         step = -e0 * self.delta_u / (e1 - e0)
