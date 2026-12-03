@@ -6,8 +6,10 @@
 있다. 그래서 추출은 별도 프로세스에서 하고, 시간 제한을 넘으면 그 프로세스를 죽인다.
 """
 
+import math
 import multiprocessing
 import os
+import signal
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -77,6 +79,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 않는다. forkserver가 이 모듈(numpy, pyulog 포함)을 미리 불러 두어서 갈라져 나오는 데 수 ms면 된다.
 _WORKERS = multiprocessing.get_context("forkserver")
 _WORKERS.set_forkserver_preload(["__main__", __name__])
+_ORPHAN_GRACE_SECONDS = 5
 
 
 class NotULogError(Exception):
@@ -88,10 +91,13 @@ def summarize(path: Path) -> tuple[dict, bool]:
 
     시간 제한(`config.summary_time_limit`)을 넘으면 추출을 멈추고, 모든 항목이 `None` 인 요약과
     잘림 여부 `True` 를 돌려준다. 손상된 로그도 원본은 보관할 수 있게 하기 위해서다.
+
+    multiprocessing으로 프로세스를 띄우므로, 스크립트에서 직접 부를 때는 multiprocessing의 규칙대로
+    `if __name__ == "__main__":` 아래에서 불러야 한다.
     """
     time_limit = summary_time_limit(os.path.getsize(path))
     receiver, sender = _WORKERS.Pipe(duplex=False)
-    worker = _WORKERS.Process(target=_extract_into, args=(str(path), sender), daemon=True)
+    worker = _WORKERS.Process(target=_extract_into, args=(str(path), sender, time_limit), daemon=True)
     worker.start()
     sender.close()  # 워커만 쥐고 있어야, 워커가 죽었을 때 받는 쪽이 알 수 있다
     try:
@@ -104,15 +110,17 @@ def summarize(path: Path) -> tuple[dict, bool]:
             raise RuntimeError("요약 추출 프로세스가 결과 없이 끝났다") from None
     finally:
         worker.join()
-        worker.close()
         receiver.close()
     if outcome == "not_ulog":
         raise NotULogError(value)
     return value
 
 
-def _extract_into(path: str, sender) -> None:
+def _extract_into(path: str, sender, time_limit: float) -> None:
     """추출 프로세스의 본문. 결과를 `sender` 로 보낸다. 그 밖의 오류는 프로세스를 끝낸다."""
+    # 제한을 넘으면 부른 쪽이 죽인다. 부른 쪽이 먼저 죽어서 그러지 못할 때에도 혼자 남아 계속
+    # 돌지 않게, 조금 뒤에 스스로 끝나도록 알람을 걸어 둔다 (SIGALRM의 기본 동작은 종료).
+    signal.alarm(math.ceil(time_limit) + _ORPHAN_GRACE_SECONDS)
     try:
         result = ("ok", _extract(path))
     except NotULogError as error:
