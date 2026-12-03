@@ -25,6 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ccrp.campaign import make_cases, PROFILES                       # noqa: E402
 from ccrp.controller import Controller                               # noqa: E402
 from ccrp.ideal_release import calculated_state, plan_exact_events   # noqa: E402
+from ccrp.motion import ManeuverCarrier                              # noqa: E402
+from ccrp.physics import KinematicCarrier                            # noqa: E402
 from ccrp.reference import reference_flight                          # noqa: E402
 from ccrp.scenario import from_dict                                  # noqa: E402
 from ccrp.scheduler import Executor, ExecutorConfig                  # noqa: E402
@@ -80,8 +82,74 @@ class NoisyAccelScenario:
         return self._filt
 
 
-def run_case(case, seed, noise, control_period):
-    scenario = from_dict(case["scenario"])
+def measured_rates(state, a):
+    """관측 v, a 로부터 coordinated-turn 선회율 ψ̇, 피치율 θ̇ [rad/s] (ccrp.motion.forecast 와 같은 식)."""
+    v = state.velocity
+    h, s = math.hypot(v.x, v.y), v.norm()
+    if h < 0.01 or s < 0.01:
+        return 0.0, 0.0
+    yaw = (v.x * a.y - v.y * a.x) / (h * h)
+    pitch = (a.z - v.z * v.dot(a) / (s * s)) / h
+    return yaw, pitch
+
+
+class SetpointPredictor:
+    """PX4 궤적 setpoint(명령된 기동)를 예측 입력으로 쓰는 carrier_factory.
+
+    명령: t_on 부터 duration 동안 일정 선회율 ψ̇_c, 피치율 θ̇_c (캠페인 기동과 같은 형태).
+    관측 시각 t 에서 남은 명령 구간만큼 ManeuverCarrier 를 관측 상태에 고정해 외삽한다.
+    correction_tau > 0 이면 보정형: 잔차 r = (측정 율 - 명령 율) 을 EMA(τ_c)로 걸러
+    명령 율에 더한다 (명령 = 사전정보, 측정 = 추종오차 보정). 잡음은 걸러지고 기동 시작
+    순간의 계단 변화는 명령이 이미 알고 있으므로 필터 지연이 생기지 않는다.
+    """
+
+    def __init__(self, t_on, duration, yaw_rate, pitch_rate, correction_tau=0.0):
+        self.t_on, self.t_off = t_on, t_on + duration
+        self.yaw_c, self.pitch_c = yaw_rate, pitch_rate
+        self.tau = correction_tau
+        self.r_yaw = self.r_pitch = 0.0
+        self.last_t = None
+
+    def command_at(self, t):
+        return (self.yaw_c, self.pitch_c) if self.t_on <= t < self.t_off else (0.0, 0.0)
+
+    def __call__(self, observation, horizon):
+        state = observation.state
+        t = state.time
+        if self.tau > 0:
+            m_yaw, m_pitch = measured_rates(state, observation.acceleration)
+            c_yaw, c_pitch = self.command_at(t)
+            dt = 0.05 if self.last_t is None else max(0.0, t - self.last_t)
+            alpha = 1 - math.exp(-dt / self.tau) if dt > 0 else 0.0
+            self.r_yaw += ((m_yaw - c_yaw) - self.r_yaw) * alpha
+            self.r_pitch += ((m_pitch - c_pitch) - self.r_pitch) * alpha
+            self.last_t = t
+        if t >= self.t_off:
+            return KinematicCarrier(state, Vec3(), horizon)
+        start_delay = max(0.0, self.t_on - t)
+        duration = self.t_off - max(t, self.t_on)
+        return ManeuverCarrier(state, self.yaw_c + self.r_yaw, self.pitch_c + self.r_pitch,
+                               duration, horizon, start_delay)
+
+
+def apply_tracking_error(case, rng, rate_error_rel, onset_lag):
+    """실제 기체가 명령을 완벽히 따르지 못하는 효과: 율 스케일 오차와 기동 시작 지연."""
+    raw = copy.deepcopy(case["scenario"])
+    motion = raw["carrier"]["motion"]
+    if rate_error_rel:
+        motion["yaw_rate_deg_s"] *= 1 + rng.gauss(0, rate_error_rel)
+        motion["pitch_rate_deg_s"] *= 1 + rng.gauss(0, rate_error_rel)
+    if onset_lag:
+        motion["start_delay"] = motion.get("start_delay", 0) + onset_lag
+    return raw
+
+
+def run_case(case, seed, noise, control_period, predictor="measured", correction_tau=0.0,
+             rate_error_rel=0.0, onset_lag=0.0):
+    command = case["scenario"]["carrier"]["motion"]          # 명령 = 캠페인이 계획한 기동
+    t0 = case["scenario"]["carrier"].get("time", 0.0)
+    truth_raw = apply_tracking_error(case, random.Random(seed + 999), rate_error_rel, onset_lag)
+    scenario = from_dict(truth_raw)                          # 참값 = 추종오차가 섞인 실제 기동
     if noise.get("accel_sigma", 0) or noise.get("accel_bias_sigma", 0):
         scenario = NoisyAccelScenario(scenario, noise.get("accel_sigma", 0),
                                       noise.get("accel_bias_sigma", 0), random.Random(seed + 7777),
@@ -97,10 +165,17 @@ def run_case(case, seed, noise, control_period):
         context["planned"] = calculated_state(controller.last_solution, reservation)
         context["solution"] = controller.last_solution.summary()
 
+    if predictor == "measured":
+        factory = lambda obs, h: scenario.predict(obs, h)                    # noqa: E731
+    else:
+        factory = SetpointPredictor(t0 + command.get("start_delay", 0.0), command.get("duration", 8.0),
+                                    math.radians(command.get("yaw_rate_deg_s", 0.0)),
+                                    math.radians(command.get("pitch_rate_deg_s", 0.0)),
+                                    correction_tau if predictor == "setpoint_corrected" else 0.0)
     executor = Executor("offline", actuate, ExecutorConfig(late_tolerance=0.005, contact_timeout=0.5))
     controller = Controller(scenario.solver, executor, estimated, scenario.target, scenario.terrain,
                             scenario.delta_v, scenario.controller_config,
-                            carrier_factory=lambda obs, h: scenario.predict(obs, h),
+                            carrier_factory=factory,
                             arrival_policy=arrival_policy(scenario.raw, noise, seed),
                             clock=lambda: context["now"],
                             release_window=scenario.raw.get("lab_release_window"))
@@ -191,6 +266,11 @@ def main():
     ap.add_argument("--accel-sigma", type=float, default=0.0, help="관측 가속도 백색 노이즈 [m/s²]")
     ap.add_argument("--accel-bias-sigma", type=float, default=0.0, help="관측 가속도 바이어스 [m/s²]")
     ap.add_argument("--accel-filter-tau", type=float, default=0.0, help="가속도 저역통과 시상수 [s]")
+    ap.add_argument("--predictor", choices=("measured", "setpoint", "setpoint_corrected"),
+                    default="measured", help="기체 궤적 예측 입력")
+    ap.add_argument("--correction-tau", type=float, default=0.5, help="setpoint_corrected 잔차 필터 [s]")
+    ap.add_argument("--rate-error-rel", type=float, default=0.0, help="실제 율/명령 율 상대오차 σ")
+    ap.add_argument("--onset-lag", type=float, default=0.0, help="실제 기동 시작 지연 [s]")
     ap.add_argument("--control-period", type=float, default=0.05)
     ap.add_argument("--base", help="기본 시나리오 JSON (없으면 내장 BASE)")
     ap.add_argument("--out")
@@ -204,7 +284,8 @@ def main():
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau}
     rows = []
     for i, case in enumerate(cases):
-        rows.append(run_case(case, args.seed + i, noise, args.control_period))
+        rows.append(run_case(case, args.seed + i, noise, args.control_period, args.predictor,
+                             args.correction_tau, args.rate_error_rel, args.onset_lag))
         print(f"\r{i+1}/{len(cases)}", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
     table = summarize(rows)
