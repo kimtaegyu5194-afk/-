@@ -12,7 +12,7 @@ PX4 비행기록(`.ulg`)을 그룹웨어 안에서 올리고, 클라우드에 �
 | 비행기록 서비스 | 업로드, 저장, 요약 추출, 목록 API | 신규 개발 (이 명세의 대상) |
 | 원본 저장소 | `.ulg` 원본 보관 | 회사 클라우드 `cloud.skyed.net`. 대표 승인 대기, 연결 방식 미확인 (아래 "원본 저장 위치") |
 | Flight Review | 상세 그래프 화면 | 오픈소스 그대로 사용 (BSD-3-Clause), 내부망 컨테이너 |
-| 인증 프록시 | 로그인 확인 후 Flight Review로 전달 | 2단계에서 개발 |
+| 인증 프록시 | 로그인 확인 후 Flight Review로 전달 | Flight Review를 붙일 때 개발 |
 
 코드 위치: 이 저장소의 `flightlog/` (그룹웨어 저장소가 정해지면 옮긴다).
 `ccrp_sim/`, `ccrp_team/` 은 다른 프로젝트이므로 건드리지 않는다.
@@ -84,10 +84,14 @@ PX4 비행기록(`.ulg`)을 그룹웨어 안에서 올리고, 클라우드에 �
 | `FLIGHTLOG_SUMMARY_MEMORY_MB` | 768 | 요약 프로세스 메모리 상한 |
 | `FLIGHTLOG_MAX_CONCURRENT_UPLOADS` | 32 | 동시 업로드 상한 |
 | `FLIGHTLOG_MAX_SUMMARY_WORKERS` | CPU 코어 수 | 동시 요약 프로세스 상한 |
+| `FLIGHTLOG_AUTH` | (필수) | `groupware` 또는 `none` |
+| `FLIGHTLOG_AUTH_SESSION_URL` | | `groupware` 일 때 그룹웨어의 세션 확인 주소 |
+| `FLIGHTLOG_LOGIN_URL` | | 로그인하지 않은 사람이 화면을 열면 보낼 주소 |
+| `FLIGHTLOG_ALLOWED_ORIGIN` | | 올리기 요청을 받아 줄 출처 |
 
 #### 1단계에 남은 것
 
-- 로그인·권한이 없다. 2단계 전까지는 사내 테스트 용도로만 띄운다.
+- 사람·부서별 권한이 없다. 로그인한 사람은 모든 기록을 본다 (로그인 확인은 2단계에서 넣었다).
 - PostgreSQL에서 돌려 본 적이 없다. DB 마이그레이션 도구가 없어 테이블 구조가 바뀌면 직접 고쳐야 한다.
 - 저장소 총량 한도와 업로드 수신 시간 제한이 없다. 클라우드 사업자와 운영 정책이 정해진 뒤 정한다.
 - 머리만 맞고 뒤가 쓰레기인 파일도 저장된다. 400으로 거절할지는 정하지 않았다.
@@ -96,7 +100,9 @@ PX4 비행기록(`.ulg`)을 그룹웨어 안에서 올리고, 클라우드에 �
 ### 2단계: 그룹웨어 연결
 
 대상 그룹웨어는 Skyed Groupware (`https://www.skyed.net/groupware`)다. 사내 다른 담당자가 관리한다.
-아래 "담당자에게 확인할 것"의 답을 받은 뒤 명세를 채운다. 그때까지 착수하지 않는다.
+
+2026-12-03, 담당자의 답을 기다리지 않고 공개 주소로 확인되는 사실만으로 아래 "2단계에서 만든 것"까지 만들었다.
+회사 서버에 설치할 수 있게 해 달라는 요청에 따른 것이다. 담당자의 답이 오면 가정한 부분을 고친다.
 
 밖에서 확인한 것 (2026-12-03, 로그인하지 않은 상태로 공개 경로만 열어 봄):
 
@@ -137,6 +143,34 @@ Apache가 경로별로 넘겨준다. 로그인 세션을 앱끼리 공유하는�
 확인하지 못한 것: 주소 꼴(`/apps/dashboard/`)로 보아 Nextcloud로 추정하지만 접속해 보지 못했다
 (작업 환경의 네트워크 허용 목록에 이 주소가 없다). Nextcloud라면 S3 호환 API가 아니라 WebDAV이므로
 `Storage` 구현을 하나 더 만들어야 한다 (`save`, `open`, `exists`, `delete`). 위 8번의 답을 받은 뒤 정한다.
+
+#### 2단계에서 만든 것
+
+설치 방법과 확인한 범위는 `flightlog/deploy/README.md` 에 있다.
+
+- 로그인 확인 (`flightlog/auth.py`): 요청의 NextAuth 세션 쿠키(이름에 `session-token` 이 든 것)만 골라
+  그룹웨어의 `/groupware/api/auth/session` 에 넘기고, `user` 가 돌아오면 로그인한 것으로 본다.
+  그룹웨어의 비밀값(`NEXTAUTH_SECRET`)이 필요 없다. 결과는 30초 기억한다.
+  - 공개 주소로 확인한 근거: 그 주소가 로그인 전에 `{}` 를 준다. 쿠키는 `Path=/; Secure; SameSite=Lax` 이고
+    이름이 `__Secure-next-auth.*` 다 (NextAuth v4). `Path=/` 이므로 `/groupware/flight-logs/` 에도 쿠키가 온다.
+  - 로그인하지 않았으면 API는 401, 화면은 `FLIGHTLOG_LOGIN_URL` 로 303. 그룹웨어에 닿지 못하면 503 (열어 주지 않는다).
+  - `FLIGHTLOG_AUTH` 에는 기본값이 없다 (`groupware` 또는 `none`). 빠뜨리면 시작하지 않는다.
+  - `FLIGHTLOG_ALLOWED_ORIGIN` 을 주면 `Origin` 이 다른 POST를 403으로 거절한다.
+- 화면 (`flightlog/static/`): 올리기, 목록(기체 UUID·조종자·프로젝트로 거르기), 상세, 원본 내려받기.
+  상대 주소만 써서 어떤 경로 아래에 붙여도 돈다. 외부 자원을 불러오지 않고 CSP `default-src 'self'` 를 건다.
+  서버에서 온 글자는 `textContent` 로만 넣는다.
+- 설치 파일 (`flightlog/deploy/`): `install.sh`, `flightlog.service` (systemd, `127.0.0.1:8090`),
+  `flightlog.env.example`, `apache-flightlog.conf` (`/groupware/flight-logs/` 를 넘긴다).
+- 원본은 당분간 서버 폴더(`/var/lib/flightlog/ulog`)에 둔다. 회사 클라우드 연결은 8번의 답을 받은 뒤 한다.
+
+가정한 것 (담당자 확인 필요): 서버가 리눅스이고 systemd를 쓴다. Apache가 `ProxyPass` 로 그룹웨어를 넘긴다.
+로그인한 세션의 `user` 에 `name` 이 들어 있다. 하위 앱(`drone-inventory`, `task-tracker`)의 로그인과 무관하게
+그룹웨어 본체의 세션만 본다.
+
+시험하지 못한 것: 실제 그룹웨어 계정으로 로그인한 상태, systemd로 띄우는 것, 회사 서버의 실제 Apache 설정.
+
+아직 만들지 않은 것: Flight Review 연결과 그 앞의 인증 프록시, 사람·부서별 권한, 회사 클라우드 저장,
+그룹웨어 메뉴의 링크 (그룹웨어 쪽 작업).
 
 미리 정해 둔 것: Flight Review는 외부에 직접 노출하지 않는다. 업로드 후 서비스가 Flight Review의
 `POST /upload` (파일 필드명 `filearg`)로 사본을 전달하고, 돌려받은 로그 주소를 DB에 저장한다.

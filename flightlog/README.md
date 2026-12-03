@@ -1,15 +1,19 @@
 # 비행기록 서비스 (flightlog) 설치 안내
 
 PX4 비행기록 파일(`.ulg`)을 받아 원본을 보관하고, 기체 번호·비행 시간·최대 고도 같은 요약을 뽑아
-목록으로 보여 주는 HTTP 서비스다. 그룹웨어의 "비행기록" 메뉴 뒤에서 도는 부분이다.
+목록으로 보여 주는 서비스다. 화면(올리기, 목록, 상세)과 HTTP API가 함께 들어 있다.
+
+**회사 서버에 설치해 그룹웨어에 붙이는 방법은 [`deploy/README.md`](deploy/README.md) 에 있다.**
+이 문서는 내 컴퓨터나 시험 서버에서 로그인 없이 돌려 보는 방법이다.
 
 ## 지금 상태
 
-- 1단계(올리기, 보관, 요약, 목록·상세 조회, 원본 내려받기)까지 만들고 검증했다. 자동 테스트 356개가 통과한다.
-- **로그인과 권한 확인이 없다.** 주소를 아는 사람은 누구나 올리고 내려받을 수 있다.
-  그룹웨어 연결(2단계)이 끝나기 전에는 서버 자신(`127.0.0.1`)이나 사내망에서만 열어 둔다.
-- 화면(HTML)은 없다. 지금은 API만 있고, 화면은 그룹웨어 쪽에 붙일 때 만든다.
-- 상세 그래프 화면(Flight Review) 연결은 2단계 범위다. 이 묶음에는 들어 있지 않다.
+- 올리기, 보관, 요약, 목록·상세 조회, 원본 내려받기와 그 화면을 만들고 검증했다. 자동 테스트 409개가 통과한다.
+- 그룹웨어 로그인 확인이 들어 있다 (`FLIGHTLOG_AUTH=groupware`). 실제 그룹웨어 계정으로는 아직 시험하지 못했다.
+- `FLIGHTLOG_AUTH=none` 으로 띄우면 **로그인 확인이 없다.** 주소를 아는 사람은 누구나 올리고 내려받을 수 있으므로
+  서버 자신(`127.0.0.1`)에서만 열어 둔다.
+- 로그인한 사람은 모든 기록을 본다. 사람이나 부서별 권한은 없다.
+- 상세 그래프 화면(Flight Review) 연결은 들어 있지 않다.
 
 ## 필요한 것
 
@@ -39,6 +43,7 @@ mkdir -p data/ulog
 ```
 
 ```bash
+FLIGHTLOG_AUTH=none \
 FLIGHTLOG_DATABASE_URL=sqlite:///data/flightlog.db \
 FLIGHTLOG_STORAGE=local \
 FLIGHTLOG_LOCAL_DIR=data/ulog \
@@ -50,6 +55,8 @@ FLIGHTLOG_LOCAL_DIR=data/ulog \
 - 앞단(Apache, nginx)을 거쳐 열 때는 요청 본문 크기 제한을 300 MB 이상으로 맞춘다.
 
 ## 동작 확인
+
+브라우저로 `http://127.0.0.1:8000/` 을 열면 화면이 나온다. 명령으로는 아래처럼 한다.
 
 들어 있는 샘플 기록을 올려 본다. 처음 올리면 HTTP 201, 같은 파일을 다시 올리면 200과 같은 `log_id` 가 온다.
 
@@ -72,9 +79,12 @@ curl http://127.0.0.1:8000/api/logs
 | `GET /api/logs` | 목록. `vehicle_uuid`, `pilot`, `project`, `uploaded_from`, `uploaded_to`, `page`, `page_size` 로 거른다 |
 | `GET /api/logs/{log_id}` | 한 건의 요약과 경고 메시지 |
 | `GET /api/logs/{log_id}/file` | 원본 내려받기 |
+| `GET /api/me` | 로그인한 사람의 이름 (화면이 쓴다) |
+| `GET /` | 화면 |
 
 응답 코드: 201 새로 저장, 200 이미 있는 파일, 400 ULog가 아니거나 빈 파일, 413 크기 초과,
-503 동시 업로드 한도 초과(`Retry-After` 뒤에 다시 올린다), 404 없는 기록.
+503 동시 업로드 한도 초과(`Retry-After` 뒤에 다시 올린다) 또는 그룹웨어 로그인 확인 실패, 404 없는 기록,
+401 로그인 필요, 403 다른 사이트에서 보낸 올리기 요청.
 
 응답의 `summary_status` 는 `ok`, `timeout`, `failed` 중 하나다. `ok` 가 아니어도 원본은 저장되어 있고,
 같은 파일을 다시 올리면 요약을 다시 뽑는다.
@@ -83,6 +93,10 @@ curl http://127.0.0.1:8000/api/logs
 
 | 변수 | 기본값 | 뜻 |
 | --- | --- | --- |
+| `FLIGHTLOG_AUTH` | 없음 (필수) | `groupware` (그룹웨어 로그인 확인) 또는 `none` (확인 없음). 빠뜨리면 시작하지 않는다 |
+| `FLIGHTLOG_AUTH_SESSION_URL` | 없음 | `groupware` 일 때 그룹웨어의 세션 확인 주소 |
+| `FLIGHTLOG_LOGIN_URL` | 없음 | 로그인하지 않은 사람이 화면을 열면 보낼 주소 |
+| `FLIGHTLOG_ALLOWED_ORIGIN` | 없음 | 올리기 요청을 받아 줄 출처. 예: `https://www.skyed.net` |
 | `FLIGHTLOG_DATABASE_URL` | 없음 (필수) | DB 주소. 예: `sqlite:///data/flightlog.db` |
 | `FLIGHTLOG_STORAGE` | `local` | `local` (서버 폴더) 또는 `s3` (S3 호환 저장소) |
 | `FLIGHTLOG_LOCAL_DIR` | 없음 | `local` 일 때 원본을 두는 폴더 |
@@ -121,6 +135,9 @@ curl http://127.0.0.1:8000/api/logs
 | 경로 | 내용 |
 | --- | --- |
 | `flightlog/app.py` | API와 등록 흐름 |
+| `flightlog/auth.py` | 그룹웨어 로그인 확인 |
+| `flightlog/static/` | 화면 (HTML, 스크립트, 스타일). 외부 자원을 불러오지 않는다 |
+| `flightlog/deploy/` | 회사 서버 설치 파일: 설치 스크립트, systemd 서비스, 설정 예시, Apache 설정, 설치 안내 |
 | `flightlog/upload.py` | 올라오는 파일을 받아 임시 파일에 쓰고 SHA-256을 계산 |
 | `flightlog/summary.py` | pyulog로 요약 추출 (별도 프로세스, 시간·메모리 상한) |
 | `flightlog/storage.py` | 원본 저장소 (서버 폴더, S3 호환) |
