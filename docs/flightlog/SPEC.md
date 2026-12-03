@@ -66,6 +66,9 @@ PX4 비행기록(`.ulg`)을 그룹웨어 안에서 올리고, 클라우드에 �
 - 원본이 저장소에 없는 로그의 내려받기는 HTTP 404.
 - `/docs`, `/redoc`, `/openapi.json` 은 끈다 (외부 CDN 스크립트를 불러오기 때문이다).
 - "기간" 필터는 업로드 시각 기준이다 (`uploaded_from` 포함, `uploaded_to` 제외).
+- `log_duration_s` 는 요약에 쓰는 토픽의 마지막 시각 기준이다. 모든 토픽을 읽는 pyulog `ulog_info` 와
+  다를 수 있다. `sample_log_small.ulg` 는 `mission` 토픽의 메시지 1건만 1194 s 시각을 가져
+  `ulog_info` 는 1174 s, 서비스는 6.5 s로 본다 (나머지 5종은 일치). Flight Review 화면의 길이와도 다를 수 있다.
 
 환경 변수:
 
