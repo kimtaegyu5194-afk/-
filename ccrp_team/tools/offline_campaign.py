@@ -57,30 +57,67 @@ def nominal_fall_time(case):
     return arrival.time - t_rel if status == "target" else float("inf")
 
 
-def plan_fall_time(base, campaign, cases, trials, seed, t_max, h_min=2.0, iterations=10):
-    """임무 계획: 공칭 t_f ≤ t_max 가 되는 가장 높은 초기 고도로 각 시행을 다시 생성.
-    고도 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다."""
+def plan_fall_time(base, campaign, cases, trials, seed, t_max, h_min=2.0, iterations=10, pull_window=False):
+    """임무 계획: 공칭 t_f ≤ t_max 가 되도록 각 시행을 다시 생성.
+    고도·투하 시점 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다.
+
+    pull_window=False: 초기 고도만 낮춘다 (가장 높은 가능 고도).
+    pull_window=True : 먼저 공칭 투하 시점을 기동 초반으로 당긴다(상승 중 고도·상승률이 쌓이기 전에 투하).
+                       당겨서 낙하시간이 줄어드는 시행(상승 계열)에만 적용하고, 그래도 부족하면 고도를 낮춘다."""
     planned = []
     for i, case in enumerate(cases):
-        def regen(h):
+        def regen(h, active=None):
             cfg = copy.deepcopy(campaign)
             cfg.setdefault("ranges", {})["height_agl"] = [h, h]
+            if active is not None:
+                cfg["ranges"]["nominal_time"] = [active, active]
             return make_cases(base, cfg, i + 1, seed)[i]
-        h0 = case["conditions"]["height_agl"]
-        if nominal_fall_time(case) <= t_max:
+
+        def lower_altitude(active):
+            lo, hi, best = h_min, h0, regen(h_min, active)
+            for _ in range(iterations):
+                mid = 0.5 * (lo + hi)
+                cand = regen(mid, active)
+                if nominal_fall_time(cand) <= t_max:
+                    lo, best = mid, cand
+                else:
+                    hi = mid
+            return best
+
+        c = case["conditions"]
+        h0 = c["height_agl"]
+        tf0 = nominal_fall_time(case)
+        if tf0 <= t_max:
             planned.append(case)
             continue
-        lo, hi, best = h_min, h0, regen(h_min)
-        for _ in range(iterations):
-            mid = 0.5 * (lo + hi)
-            cand = regen(mid)
-            if nominal_fall_time(cand) <= t_max:
-                lo, best = mid, cand
-            else:
-                hi = mid
+        best = None
+        if pull_window:
+            duration = case["scenario"]["carrier"]["motion"]["duration"]
+            a0 = c["nominal_time"] - c["lead_in_s"]                 # 기동 시작 후 공칭 투하까지 시간
+            a_min = min(0.5, 0.15 * duration) + 0.3                 # 투하 창 시작 + 여유 0.3 s
+            if a0 > a_min:
+                early = regen(h0, a_min)
+                tf_early = nominal_fall_time(early)
+                if tf_early < tf0 - 0.05:                            # 당기면 낙하시간이 줄어드는 시행만
+                    if tf_early <= t_max:                            # 고도 유지, 가능한 늦은 시점
+                        lo, hi, best = a_min, a0, early
+                        for _ in range(iterations):
+                            mid = 0.5 * (lo + hi)
+                            cand = regen(h0, mid)
+                            if nominal_fall_time(cand) <= t_max:
+                                lo, best = mid, cand
+                            else:
+                                hi = mid
+                    else:
+                        best = lower_altitude(a_min)
+                    best["conditions"]["planned_from_active_time"] = a0
+        if best is None:
+            best = lower_altitude(None)
         best["conditions"]["planned_from_height"] = h0
         planned.append(best)
     return planned
+
+
 from ccrp.reference import reference_flight                          # noqa: E402
 from ccrp.scenario import from_dict                                  # noqa: E402
 from ccrp.scheduler import Executor, ExecutorConfig                  # noqa: E402
@@ -402,6 +439,8 @@ def main():
     ap.add_argument("--fall-gate", type=float, default=None, help="안전 게이트 t_f,max [s]")
     ap.add_argument("--plan-fall-max", type=float, default=None,
                     help="임무 계획: 공칭 t_f 가 이 값 이하가 되도록 초기 고도를 낮춤 [s]")
+    ap.add_argument("--plan-pull-window", action="store_true",
+                    help="임무 계획: 고도를 낮추기 전에 공칭 투하 시점을 기동(상승) 초반으로 당김")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
     ap.add_argument("--gust-sigma", type=float, default=0.0, help="돌풍 크기 [m/s]")
     ap.add_argument("--gust-period", type=float, default=2.0)
@@ -420,7 +459,8 @@ def main():
     campaign = {"profiles": args.profiles, "prediction_kind": args.prediction_kind}
     cases = make_cases(base, campaign, args.trials, args.seed)
     if args.plan_fall_max:
-        cases = plan_fall_time(base, campaign, cases, args.trials, args.seed, args.plan_fall_max)
+        cases = plan_fall_time(base, campaign, cases, args.trials, args.seed, args.plan_fall_max,
+                               pull_window=args.plan_pull_window)
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau,
