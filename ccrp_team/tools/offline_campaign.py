@@ -57,6 +57,91 @@ def nominal_fall_time(case):
     return arrival.time - t_rel if status == "target" else float("inf")
 
 
+def predicted_release(case, margin=0.0):
+    """평균 바람(임무 전 선회 보정으로 추정한 값) 기준으로 CCRP 가 실제로 고를 투하 시각과 그때의 낙하시간.
+    캠페인은 센서 모드에서 바람 0 으로 표적을 배치하므로, 실제 투하 시각은 공칭 시각과 다르다."""
+    sc = from_dict(case["scenario"])
+    ws, we = case["conditions"]["release_window"]
+    t0 = sc.carrier.initial.time
+
+    def flight(t):
+        st = sc.carrier.state_at(t)
+        status, arr = reference_flight(State(t, st.position, st.velocity + sc.delta_v), sc.dynamics,
+                                       sc.target.surface, sc.terrain, 0.01)
+        return (sc.target.path_errors(arr.position)[0], arr.time - t) if status == "target" else (None, None)
+
+    lo = t0 + ws - 1.5                                         # 창 앞쪽도 조금 탐색 (창을 벗어나는지 판정용)
+    prev_t, prev_e = None, None
+    t = lo
+    while t <= t0 + we:
+        e, _ = flight(t)
+        if e is not None and prev_e is not None and prev_e * e <= 0:
+            a_, b_ = prev_t, t
+            for _ in range(12):
+                m = 0.5 * (a_ + b_)
+                em, _ = flight(m)
+                if em is None:
+                    break
+                if prev_e * em <= 0:
+                    b_ = m
+                else:
+                    a_, prev_e = m, em
+            tr = 0.5 * (a_ + b_)
+            return tr - t0, flight(tr)[1]
+        prev_t, prev_e = t, e
+        t += 0.2
+    return None, None
+
+
+def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
+    """상승 계열: 예측 투하 시각을 투하 창 시작 + margin 으로 당기고(상승이 쌓이기 전),
+    그 시각의 낙하시간이 t_max 이하가 되는 가장 높은 고도를 찾는다."""
+    c = case["conditions"]
+    lead = c["lead_in_s"]
+    a0 = c["nominal_time"] - lead
+    ws = c["release_window"][0] - case["scenario"]["carrier"].get("time", 0.0)
+
+    def place(h):
+        """고도 h 에서 예측 투하가 창 시작 + margin 에 오도록 공칭 시점 a 를 맞춘다 (2회 반복)."""
+        a = a0
+        cand = regen(h, a)
+        for _ in range(3):
+            tr, tf = predicted_release(cand)
+            if tr is None:
+                return cand, None, None
+            shift = tr - (lead + a)                          # 바람에 의한 투하 시각 이동 Δ
+            a_new = min(a0, max(0.1, ws + margin - lead - shift))
+            if abs(a_new - a) < 0.02:
+                break
+            a = a_new
+            cand = regen(h, a)
+        tr, tf = predicted_release(cand)
+        return cand, tr, tf
+
+    def feasible(h):
+        cand, tr, tf = place(h)
+        return cand, tr is not None and tf <= t_max and tr >= ws + 0.25
+
+    h0 = c["height_agl"]
+    cand, ok = feasible(h0)
+    if ok:
+        best = cand
+    else:
+        lo, hi = h_min, h0
+        best, ok_lo = feasible(h_min)
+        if not ok_lo:
+            return None
+        for _ in range(iterations):
+            mid = 0.5 * (lo + hi)
+            cand, ok = feasible(mid)
+            if ok:
+                lo, best = mid, cand
+            else:
+                hi = mid
+    best["conditions"]["planned_from_active_time"] = a0
+    return best
+
+
 def plan_fall_time(base, campaign, cases, trials, seed, t_max, h_min=2.0, iterations=10, pull_window=False):
     """임무 계획: 공칭 t_f ≤ t_max 가 되도록 각 시행을 다시 생성.
     고도·투하 시점 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다.
@@ -91,26 +176,8 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max, h_min=2.0, iterat
             planned.append(case)
             continue
         best = None
-        if pull_window:
-            duration = case["scenario"]["carrier"]["motion"]["duration"]
-            a0 = c["nominal_time"] - c["lead_in_s"]                 # 기동 시작 후 공칭 투하까지 시간
-            a_min = min(0.5, 0.15 * duration) + 0.3                 # 투하 창 시작 + 여유 0.3 s
-            if a0 > a_min:
-                early = regen(h0, a_min)
-                tf_early = nominal_fall_time(early)
-                if tf_early < tf0 - 0.05:                            # 당기면 낙하시간이 줄어드는 시행만
-                    if tf_early <= t_max:                            # 고도 유지, 가능한 늦은 시점
-                        lo, hi, best = a_min, a0, early
-                        for _ in range(iterations):
-                            mid = 0.5 * (lo + hi)
-                            cand = regen(h0, mid)
-                            if nominal_fall_time(cand) <= t_max:
-                                lo, best = mid, cand
-                            else:
-                                hi = mid
-                    else:
-                        best = lower_altitude(a_min)
-                    best["conditions"]["planned_from_active_time"] = a0
+        if pull_window and case["profile"] in ("climb", "pitch_up", "turn_climb"):
+            best = plan_pulled(case, regen, t_max, h_min, iterations)
         if best is None:
             best = lower_altitude(None)
         best["conditions"]["planned_from_height"] = h0
