@@ -93,6 +93,30 @@ def predicted_release(case, margin=0.0):
     return None, None
 
 
+def align_cross_track(case):
+    """접근 경로 횡오프셋: 평균 바람으로 예측한 투하 시각의 횡오차만큼 기체 시작 위치를 옆으로 옮긴다.
+    바람장이 수평 균일하고 지면이 평평하므로 궤적 전체를 평행이동하면 착지점도 같은 만큼 이동한다."""
+    tr, _ = predicted_release(case)
+    if tr is None:
+        return case
+    sc = from_dict(case["scenario"])
+    t = sc.carrier.initial.time + tr
+    st = sc.carrier.state_at(t)
+    status, arr = reference_flight(State(t, st.position, st.velocity + sc.delta_v), sc.dynamics,
+                                   sc.target.surface, sc.terrain, 0.004)
+    if status != "target":
+        return case
+    _, across = sc.target.path_errors(arr.position)
+    c0 = sc.target.path_errors(sc.target.center)[1]
+    ax = sc.target.path_errors(sc.target.center + Vec3(1, 0, 0))[1] - c0
+    ay = sc.target.path_errors(sc.target.center + Vec3(0, 1, 0))[1] - c0
+    k = across / (ax * ax + ay * ay)
+    pos = case["scenario"]["carrier"]["position"]
+    case["scenario"]["carrier"]["position"] = [pos[0] - k * ax, pos[1] - k * ay, pos[2]]
+    case["conditions"]["planned_cross_offset_m"] = -across
+    return case
+
+
 def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
     """상승 계열: 예측 투하 시각을 투하 창 시작 + margin 으로 당기고(상승이 쌓이기 전),
     그 시각의 낙하시간이 t_max 이하가 되는 가장 높은 고도를 찾는다."""
@@ -115,6 +139,7 @@ def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
                 break
             a = a_new
             cand = regen(h, a)
+        cand = align_cross_track(cand)
         tr, tf = predicted_release(cand)
         return cand, tr, tf
 
