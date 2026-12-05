@@ -203,7 +203,8 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max, h_min=2.0, iterat
             continue
         best = None
         if pull_window and case["profile"] in ("climb", "pitch_up", "turn_climb"):
-            best = plan_pulled(case, regen, t_max, h_min, iterations, pull_margin)
+            margin = pull_margin.get(case["profile"], 0.4) if isinstance(pull_margin, dict) else pull_margin
+            best = plan_pulled(case, regen, t_max, h_min, iterations, margin)
         if best is None:
             best = lower_altitude(None)
         best["conditions"]["planned_from_height"] = h0
@@ -536,6 +537,8 @@ def main():
                     help="임무 계획: 고도를 낮추기 전에 공칭 투하 시점을 기동(상승) 초반으로 당김")
     ap.add_argument("--plan-pull-margin", type=float, default=0.4,
                     help="당긴 투하 시각 = 투하 창 시작 + 이 값 [s]")
+    ap.add_argument("--plan-pull-margins", nargs="*", default=None, metavar="PROFILE=SEC",
+                    help="자세별 여유값 (예: climb=0.8 pitch_up=0.8 turn_climb=0.6). 지정 안 한 자세는 --plan-pull-margin")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
     ap.add_argument("--gust-sigma", type=float, default=0.0, help="돌풍 크기 [m/s]")
     ap.add_argument("--gust-period", type=float, default=2.0)
@@ -555,7 +558,10 @@ def main():
     cases = make_cases(base, campaign, args.trials, args.seed)
     if args.plan_fall_max:
         cases = plan_fall_time(base, campaign, cases, args.trials, args.seed, args.plan_fall_max,
-                               pull_window=args.plan_pull_window, pull_margin=args.plan_pull_margin)
+                               pull_window=args.plan_pull_window,
+                               pull_margin=({**{p: args.plan_pull_margin for p in PROFILES},
+                                             **{k: float(v) for k, v in (x.split("=") for x in args.plan_pull_margins)}}
+                                            if args.plan_pull_margins else args.plan_pull_margin))
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau,
