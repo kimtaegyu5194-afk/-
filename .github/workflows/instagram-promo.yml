@@ -1,0 +1,55 @@
+name: Instagram 추천곡 자동 게시
+
+on:
+  schedule:
+    - cron: "47 11 * * *" # 매일 20:47 KST (GitHub cron 은 UTC 기준)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "게시하지 않고 내용만 확인"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency: instagram-promo
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: instagram_promo
+    env:
+      IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 글꼴과 Pillow 설치
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk
+          pip install -q pillow
+      - name: 카드 만들기
+        run: python igpromo.py cards
+      - name: 새 카드를 저장소에 올리기
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add cards
+          git diff --cached --quiet || git commit -m "Add Instagram cards"
+          git push
+          echo "IMAGE_BASE_URL=https://raw.githubusercontent.com/${{ github.repository }}/$(git rev-parse HEAD)/instagram_promo/cards/feed" >> "$GITHUB_ENV"
+      - name: 게시
+        run: |
+          if [ -z "$IG_ACCESS_TOKEN" ]; then
+            echo "IG_ACCESS_TOKEN secret 이 없어 dry-run 으로 실행합니다."
+            python igpromo.py post --dry-run
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+            python igpromo.py post --dry-run
+          else
+            python igpromo.py post
+          fi
