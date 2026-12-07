@@ -100,6 +100,29 @@ class GuidedCarrier:
                     s * pitch * math.cos(gamma))
 
 
+class TwoPhaseCarrier:
+    """기동 전 접근 구간에서도 u 를 반영하는 예측 carrier.
+
+    [t, t_on): ψ̇ = u (직선 + 보정 선회),  [t_on, t_off): ψ̇ = ψ̇_c + u, θ̇ = θ̇_c,  이후 직선.
+    """
+
+    def __init__(self, state, u_yaw, yaw, pitch, start, duration, horizon):
+        self.initial, self.horizon, self.start = state, horizon, start
+        self.first = ManeuverCarrier(state, u_yaw, 0.0, start, horizon, 0.0)
+        self.second = ManeuverCarrier(self.first.state_at(state.time + start), yaw, pitch, duration,
+                                      max(horizon - start, 1e-6), 0.0)
+
+    def state_at(self, time):
+        if time - self.initial.time < self.start:
+            return self.first.state_at(time)
+        return self.second.state_at(time)
+
+    def acceleration_at(self, time):
+        if time - self.initial.time < self.start:
+            return self.first.acceleration_at(time)
+        return self.second.acceleration_at(time)
+
+
 def measured_rates(state, a):
     v = state.velocity
     h, s = math.hypot(v.x, v.y), v.norm()
@@ -168,6 +191,11 @@ class GuidedSetpointPredictor:
                 return KinematicCarrier(state, Vec3(), horizon)
             return ManeuverCarrier(state, yaw, 0.0, horizon, horizon, 0.0)
         start = max(0.0, self.t_on - t)
+        if start > 0 and self.from_start:
+            # 기동 전 + 접근 구간 유도: 접근 구간에도 u 가 들어간다고 예측
+            u_yaw, _ = self._pred(u, 0.0)
+            yaw, pitch = self._pred(self.yaw_c + u, self.pitch_c)
+            return TwoPhaseCarrier(state, u_yaw, yaw, pitch, start, self.t_off - self.t_on, horizon)
         if start > 0:
             # 기동 전: 직선 구간 뒤에 기동이 시작된다고 예측 (u 는 기동 구간에서만 사용)
             yaw, pitch = self._pred(self.yaw_c, self.pitch_c)
