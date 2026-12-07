@@ -246,6 +246,60 @@ class Journal:
         return len(self.rows[kind])
 
 
+class StateFilter:
+    """관측 상태 필터 (축별 2상태 칼만, 가속도계를 입력으로 사용).
+
+      예측:  p ← p + v·Δt + ½a·Δt²,  v ← v + a·Δt,   Q = σ_a²·G·Gᵀ,  G = [½Δt², Δt]ᵀ
+      갱신:  z = [p_meas, v_meas],  R = diag(σ_p², σ_v²)
+    관측 잡음이 백색일 때 예약 시점의 착지점 흔들림 √(σ_p² + (σ_v·t_f)²) 을 줄인다.
+    """
+
+    def __init__(self, sigma_p, sigma_v, sigma_a):
+        self.r = (max(sigma_p, 1e-6) ** 2, max(sigma_v, 1e-6) ** 2)
+        self.qa = sigma_a ** 2
+        self.t = None
+
+    def __call__(self, obs):
+        st, a = obs.state, obs.acceleration
+        z = (st.position.values(), st.velocity.values())
+        if self.t is None:
+            self.t = st.time
+            self.x = [[z[0][i], z[1][i]] for i in range(3)]
+            self.P = [[self.r[0], 0.0, 0.0, self.r[1]] for _ in range(3)]
+            return obs
+        dt = max(0.0, st.time - self.t)
+        self.t = st.time
+        av = a.values()
+        rp, rv = self.r
+        q11, q12, q22 = self.qa * dt ** 4 / 4, self.qa * dt ** 3 / 2, self.qa * dt ** 2
+        out_p, out_v = [], []
+        for i in range(3):
+            p, v = self.x[i]
+            p, v = p + v * dt + 0.5 * av[i] * dt * dt, v + av[i] * dt
+            a11, a12, a21, a22 = self.P[i]
+            # P ← F P Fᵀ + Q,  F = [[1, dt], [0, 1]]
+            b11 = a11 + dt * (a21 + a12) + dt * dt * a22 + q11
+            b12 = a12 + dt * a22 + q12
+            b22 = a22 + q22
+            # K = P (P + R)⁻¹  (H = I)
+            s11, s12, s22 = b11 + rp, b12, b22 + rv
+            det = s11 * s22 - s12 * s12
+            i11, i12, i22 = s22 / det, -s12 / det, s11 / det
+            k11, k12 = b11 * i11 + b12 * i12, b11 * i12 + b12 * i22
+            k21, k22 = b12 * i11 + b22 * i12, b12 * i12 + b22 * i22
+            ep, ev = z[0][i] - p, z[1][i] - v
+            p, v = p + k11 * ep + k12 * ev, v + k21 * ep + k22 * ev
+            # P ← (I − K) P
+            c11 = (1 - k11) * b11 - k12 * b12
+            c12 = (1 - k11) * b12 - k12 * b22
+            c22 = -k21 * b12 + (1 - k22) * b22
+            self.P[i] = [c11, c12, c12, c22]
+            self.x[i] = [p, v]
+            out_p.append(p)
+            out_v.append(v)
+        return replace(obs, state=State(st.time, Vec3(*out_p), Vec3(*out_v)))
+
+
 class NoisyAccelScenario:
     """관측 가속도 = 참값 + 바이어스 b_a + 백색 노이즈(σ_a, IMU 50 Hz 격자).
     filter_tau > 0 이면 1차 저역통과(EMA) 후 출력. 참값 궤적은 그대로."""
@@ -357,7 +411,7 @@ def make_wind_sensor(mode, seed, actual):
 
 def run_case(case, seed, noise, control_period, predictor="measured", correction_tau=0.0,
              rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7, guidance_options=None, fall_gate=None,
-             wind_sensor=None):
+             wind_sensor=None, state_filter=0.0):
     command = case["scenario"]["carrier"]["motion"]          # 명령 = 캠페인이 계획한 기동
     t0 = case["scenario"]["carrier"].get("time", 0.0)
     guided = predictor.startswith("guided")
@@ -428,6 +482,10 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
                             release_window=scenario.raw.get("lab_release_window"))
     if guided:
         factory.dynamics_source = controller
+    if state_filter:
+        filt = StateFilter(noise.get("position_sigma", 0), noise.get("velocity_sigma", 0), state_filter)
+        raw_update = controller.update
+        controller.update = lambda now, obs: raw_update(now, filt(obs))
     manifest = {"noise": {"position_sigma": noise.get("position_sigma", 0),
                           "velocity_sigma": noise.get("velocity_sigma", 0)},
                 "control_period": control_period, "seed": seed}
@@ -566,6 +624,8 @@ def main():
                     help="자세별 낙하시간 게이트 (예: turn_climb=2.5). 계획 목표는 0.9 배")
     ap.add_argument("--plan-fallback", nargs="*", metavar="PROFILE=TMAX:MARGIN",
                     help="창 당김 계획 불가 시 차례로 시도할 완화 (낙하시간 목표:여유)")
+    ap.add_argument("--state-filter", type=float, default=0.0, metavar="SIGMA_A",
+                    help="관측 위치·속도 칼만 필터 (가속도 공정잡음 σ_a [m/s²], 0=끔)")
     ap.add_argument("--only-run", nargs="*", help="이 자세만 실행 (케이스 생성은 전체와 동일)")
     ap.add_argument("--guidance-from-start", action="store_true", help="횡방향 유도를 기동 전 접근 구간부터 켬")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
@@ -617,7 +677,7 @@ def main():
                               "t_freeze": args.guidance_freeze,
                               "correction_mode": args.correction_mode,
                               "from_start": args.guidance_from_start}, fall_gate,
-                             None if args.wind_sensor == "off" else args.wind_sensor))
+                             None if args.wind_sensor == "off" else args.wind_sensor, args.state_filter))
         print(f"\r{i+1}/{len(cases)}", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
     table = summarize(rows)
