@@ -118,8 +118,10 @@ class GuidedSetpointPredictor:
     def __init__(self, truth, t_on, t_off, yaw_c, pitch_c, solver, dynamics, target, terrain, delta_v,
                  release_window=None, correction_tau=0.5, assumed_lag=0.1, gain=0.7, u_max=0.15,
                  step_max=0.05, delta_u=0.01, deadband=0.03, t_freeze=0.35, enabled=True,
-                 deadband_straight=None, correction_mode="additive", min_rate=0.05, eps_max=0.3):
+                 deadband_straight=None, correction_mode="additive", min_rate=0.05, eps_max=0.3,
+                 from_start=False):
         self.truth = truth
+        self.from_start = from_start      # True: 기동 전 접근 구간부터 유도
         self.t_on, self.t_off, self.yaw_c, self.pitch_c = t_on, t_off, yaw_c, pitch_c
         cfg = replace(solver.config, enforce_arrival_limits=False)
         self.solver = ReleaseSolver(cfg, solver.integrator)
@@ -206,7 +208,7 @@ class GuidedSetpointPredictor:
                 self.r_pitch += ((m_pitch - c_pitch) - self.r_pitch) * alpha
             self.last_t = t
         # (2) 횡방향 유도: 기동 시작 이후, 동결 전까지
-        if self.enabled and not self.frozen and t >= self.t_on:
+        if self.enabled and not self.frozen and (self.from_start or t >= self.t_on):
             e0, t_go = self._lateral_error(state, horizon, self.u)
             if e0 is not None:
                 if t_go is not None and t_go < self.t_freeze:

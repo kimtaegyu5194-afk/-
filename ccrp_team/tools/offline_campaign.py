@@ -167,7 +167,7 @@ def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
     return best
 
 
-def plan_fall_time(base, campaign, cases, trials, seed, t_max, h_min=2.0, iterations=10, pull_window=False,
+def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, iterations=10, pull_window=False,
                    pull_margin=0.4):
     """임무 계획: 공칭 t_f ≤ t_max 가 되도록 각 시행을 다시 생성.
     고도·투하 시점 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다.
@@ -197,6 +197,7 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max, h_min=2.0, iterat
 
         c = case["conditions"]
         h0 = c["height_agl"]
+        t_max = t_max_all.get(case["profile"]) if isinstance(t_max_all, dict) else t_max_all
         tf0 = nominal_fall_time(case)
         if tf0 <= t_max:
             planned.append(case)
@@ -368,6 +369,8 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
     else:
         truth_raw = apply_tracking_error(case, random.Random(seed + 999), rate_error_rel, onset_lag)
         scenario = from_dict(truth_raw)                      # 참값 = 추종오차가 섞인 실제 기동
+    if isinstance(fall_gate, dict):
+        fall_gate = fall_gate.get(case["profile"])
     if fall_gate:
         scenario = replace(scenario, solver=FallLimitedSolver(fall_gate, scenario.solver.config,
                                                               scenario.solver.integrator))
@@ -539,6 +542,9 @@ def main():
                     help="당긴 투하 시각 = 투하 창 시작 + 이 값 [s]")
     ap.add_argument("--plan-pull-margins", nargs="*", default=None, metavar="PROFILE=SEC",
                     help="자세별 여유값 (예: climb=0.8 pitch_up=0.8 turn_climb=0.6). 지정 안 한 자세는 --plan-pull-margin")
+    ap.add_argument("--profile-fall-gate", nargs="*", default=None, metavar="PROFILE=SEC",
+                    help="자세별 낙하시간 게이트 (예: turn_climb=2.5). 계획 목표는 0.9 배")
+    ap.add_argument("--guidance-from-start", action="store_true", help="횡방향 유도를 기동 전 접근 구간부터 켬")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
     ap.add_argument("--gust-sigma", type=float, default=0.0, help="돌풍 크기 [m/s]")
     ap.add_argument("--gust-period", type=float, default=2.0)
@@ -556,8 +562,13 @@ def main():
         base["wind_input_mode"] = "sensor"
     campaign = {"profiles": args.profiles, "prediction_kind": args.prediction_kind}
     cases = make_cases(base, campaign, args.trials, args.seed)
+    fall_gate, plan_max = args.fall_gate, args.plan_fall_max
+    if args.profile_fall_gate:
+        over = {k: float(v) for k, v in (x.split("=") for x in args.profile_fall_gate)}
+        fall_gate = {p: over.get(p, args.fall_gate) for p in PROFILES}
+        plan_max = {p: (0.9 * over[p] if p in over else args.plan_fall_max) for p in PROFILES}
     if args.plan_fall_max:
-        cases = plan_fall_time(base, campaign, cases, args.trials, args.seed, args.plan_fall_max,
+        cases = plan_fall_time(base, campaign, cases, args.trials, args.seed, plan_max,
                                pull_window=args.plan_pull_window,
                                pull_margin=({**{p: args.plan_pull_margin for p in PROFILES},
                                              **{k: float(v) for k, v in (x.split("=") for x in args.plan_pull_margins)}}
@@ -573,7 +584,8 @@ def main():
                              {"deadband": args.guidance_deadband,
                               "deadband_straight": args.guidance_deadband_straight,
                               "t_freeze": args.guidance_freeze,
-                              "correction_mode": args.correction_mode}, args.fall_gate,
+                              "correction_mode": args.correction_mode,
+                              "from_start": args.guidance_from_start}, fall_gate,
                              None if args.wind_sensor == "off" else args.wind_sensor))
         print(f"\r{i+1}/{len(cases)}", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
