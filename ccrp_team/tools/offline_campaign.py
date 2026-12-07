@@ -553,6 +553,7 @@ def main():
                     help="자세별 낙하시간 게이트 (예: turn_climb=2.5). 계획 목표는 0.9 배")
     ap.add_argument("--plan-fallback", nargs="*", metavar="PROFILE=TMAX:MARGIN",
                     help="창 당김 계획 불가 시 차례로 시도할 완화 (낙하시간 목표:여유)")
+    ap.add_argument("--only-run", nargs="*", help="이 자세만 실행 (케이스 생성은 전체와 동일)")
     ap.add_argument("--guidance-from-start", action="store_true", help="횡방향 유도를 기동 전 접근 구간부터 켬")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
     ap.add_argument("--gust-sigma", type=float, default=0.0, help="돌풍 크기 [m/s]")
@@ -594,6 +595,8 @@ def main():
              "gust_sigma": args.gust_sigma, "gust_period_s": args.gust_period}
     rows = []
     for i, case in enumerate(cases):
+        if args.only_run and case["profile"] not in args.only_run:
+            continue                                     # 케이스 생성·난수열은 그대로, 실행만 생략
         rows.append(run_case(case, args.seed + i, noise, args.control_period, args.predictor,
                              args.correction_tau, args.rate_error_rel, args.onset_lag, args.guidance_gain,
                              {"deadband": args.guidance_deadband,
