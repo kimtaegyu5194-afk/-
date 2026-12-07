@@ -463,9 +463,22 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
         out[name] = {"status": status, "e_along": along, "e_across": across,
                      "radius": math.hypot(along, across),
                      "hit": status == "target" and target.contains(arrival.position)}
+    # 진단: 솔버 자체 오차 — 예측 투하 상태를 '추정' 동역학으로 낙하시킨 착지 오차 (0 이어야 정상)
+    st_e, arr_e = reference_flight(planned, controller.dynamics, target.surface, scenario.terrain, 0.002,
+                                   carrier_state=truth)
+    if arr_e is not None:
+        a_e, c_e = target.path_errors(arr_e.position)
+        out["ideal_est"] = {"status": st_e, "e_along": a_e, "e_across": c_e}
+        sol = controller.last_solution
+        if sol is not None and sol.flight is not None:
+            a_s, c_s = target.path_errors(sol.flight.end.position)
+            out["ideal_est"].update(sol_now=sol.now, sol_along=a_s, sol_across=c_s,
+                                    sol_release_t=sol.flight.release.time,
+                                    sol_wind=controller.dynamics.wind(sol.now, planned.position).values())
     if guided and row["guidance"]["last_update_t"] is not None:
         row["guidance"]["last_update_before_release_s"] = planned.time - row["guidance"]["last_update_t"]
     row.update(launched=True, release_time=planned.time, ideal=out["ideal"], truth=out["truth"],
+               ideal_est=out.get("ideal_est"),
                forecast_pos_err=(planned.position - truth.position).norm(),
                forecast_vel_err=(planned.velocity - truth.velocity - scenario.delta_v).norm(),
                t_fall=context["solution"]["t_fall"],
