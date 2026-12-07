@@ -168,7 +168,7 @@ def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
 
 
 def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, iterations=10, pull_window=False,
-                   pull_margin=0.4):
+                   pull_margin=0.4, fallback=None):
     """임무 계획: 공칭 t_f ≤ t_max 가 되도록 각 시행을 다시 생성.
     고도·투하 시점 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다.
 
@@ -206,6 +206,13 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
         if pull_window and case["profile"] in ("climb", "pitch_up", "turn_climb"):
             margin = pull_margin.get(case["profile"], 0.4) if isinstance(pull_margin, dict) else pull_margin
             best = plan_pulled(case, regen, t_max, h_min, iterations, margin)
+            # 계획 불가 시 단계적 완화: (t_max', margin') 목록을 차례로 시도
+            for k, (t_fb, m_fb) in enumerate((fallback or {}).get(case["profile"], [])):
+                if best is not None:
+                    break
+                best = plan_pulled(case, regen, t_fb, h_min, iterations, m_fb)
+                if best is not None:
+                    best["conditions"]["plan_fallback"] = [t_fb, m_fb, k]
         if best is None:
             best = lower_altitude(None)
         best["conditions"]["planned_from_height"] = h0
@@ -544,6 +551,8 @@ def main():
                     help="자세별 여유값 (예: climb=0.8 pitch_up=0.8 turn_climb=0.6). 지정 안 한 자세는 --plan-pull-margin")
     ap.add_argument("--profile-fall-gate", nargs="*", default=None, metavar="PROFILE=SEC",
                     help="자세별 낙하시간 게이트 (예: turn_climb=2.5). 계획 목표는 0.9 배")
+    ap.add_argument("--plan-fallback", nargs="*", metavar="PROFILE=TMAX:MARGIN",
+                    help="창 당김 계획 불가 시 차례로 시도할 완화 (낙하시간 목표:여유)")
     ap.add_argument("--guidance-from-start", action="store_true", help="횡방향 유도를 기동 전 접근 구간부터 켬")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
     ap.add_argument("--gust-sigma", type=float, default=0.0, help="돌풍 크기 [m/s]")
@@ -567,12 +576,18 @@ def main():
         over = {k: float(v) for k, v in (x.split("=") for x in args.profile_fall_gate)}
         fall_gate = {p: over.get(p, args.fall_gate) for p in PROFILES}
         plan_max = {p: (0.9 * over[p] if p in over else args.plan_fall_max) for p in PROFILES}
+    fallback = {}
+    for x in args.plan_fallback or []:
+        prof, spec = x.split("=")
+        t_fb, m_fb = spec.split(":")
+        fallback.setdefault(prof, []).append((float(t_fb), float(m_fb)))
     if args.plan_fall_max:
         cases = plan_fall_time(base, campaign, cases, args.trials, args.seed, plan_max,
                                pull_window=args.plan_pull_window,
                                pull_margin=({**{p: args.plan_pull_margin for p in PROFILES},
                                              **{k: float(v) for k, v in (x.split("=") for x in args.plan_pull_margins)}}
-                                            if args.plan_pull_margins else args.plan_pull_margin))
+                                            if args.plan_pull_margins else args.plan_pull_margin),
+                               fallback=fallback)
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau,
