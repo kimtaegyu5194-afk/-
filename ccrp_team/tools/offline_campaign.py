@@ -426,7 +426,8 @@ def make_wind_sensor(mode, seed, actual):
 
 def run_case(case, seed, noise, control_period, predictor="measured", correction_tau=0.0,
              rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7, guidance_options=None, fall_gate=None,
-             wind_sensor=None, state_filter=0.0, mech_jitter=0.0, mech_bias=0.0):
+             wind_sensor=None, state_filter=0.0, mech_jitter=0.0, mech_bias=0.0,
+             beta_scale=1.0, beta_sigma=0.0):
     command = case["scenario"]["carrier"]["motion"]          # 명령 = 캠페인이 계획한 기동
     t0 = case["scenario"]["carrier"].get("time", 0.0)
     guided = predictor.startswith("guided")
@@ -457,6 +458,11 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
     actual, _ = perturbed_model(scenario.dynamics, random.Random(seed + 32452843),
                                 noise.get("wind_sigma", 0), noise.get("gust_sigma", 0),
                                 noise.get("gust_period_s", 2), scenario.carrier.initial.time)
+    # 실제 화물의 탄도 계수 오차: 가속도는 C_dA/m 비로만 정해지므로 β = C_dA/m 배율 하나로 표현
+    #   β_actual = β_model · k,  k = beta_scale · (1 + N(0, beta_sigma))   (솔버 모델은 그대로)
+    k_beta = beta_scale * (1.0 + random.Random(seed + 515151).gauss(0.0, beta_sigma)) if beta_sigma else beta_scale
+    if k_beta != 1.0:
+        actual = replace(actual, cda=actual.cda * k_beta)
     estimated = initial_wind_model(scenario.raw, scenario.dynamics)
     rig = estimator = None
     if wind_sensor:
@@ -557,7 +563,7 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
     if guided and row["guidance"]["last_update_t"] is not None:
         row["guidance"]["last_update_before_release_s"] = planned.time - row["guidance"]["last_update_t"]
     row.update(launched=True, release_time=planned.time, ideal=out["ideal"], truth=out["truth"],
-               ideal_est=out.get("ideal_est"), mech_dt=dt_mech,
+               ideal_est=out.get("ideal_est"), mech_dt=dt_mech, beta_k=k_beta,
                forecast_pos_err=(planned.position - truth.position).norm(),
                forecast_vel_err=(planned.velocity - truth.velocity - scenario.delta_v).norm(),
                t_fall=context["solution"]["t_fall"],
@@ -653,6 +659,10 @@ def main():
                     help="투하 기구 분리 시각 지터 σ_t [s]")
     ap.add_argument("--mech-bias", type=float, default=0.0, metavar="MU_S",
                     help="투하 기구 지연의 보상 안 된 고정 편향 μ_t [s]")
+    ap.add_argument("--beta-scale", type=float, default=1.0,
+                    help="실제 화물 탄도 계수 β=C_dA/m 의 고정 배율 (모델 대비, 질량 +10%%는 1/1.1)")
+    ap.add_argument("--beta-sigma", type=float, default=0.0,
+                    help="투하마다 무작위로 바뀌는 β 의 상대 표준편차")
     ap.add_argument("--only-run", nargs="*", help="이 자세만 실행 (케이스 생성은 전체와 동일)")
     ap.add_argument("--guidance-from-start", action="store_true", help="횡방향 유도를 기동 전 접근 구간부터 켬")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
@@ -707,7 +717,7 @@ def main():
                               "correction_mode": args.correction_mode,
                               "from_start": args.guidance_from_start}, fall_gate,
                              None if args.wind_sensor == "off" else args.wind_sensor, args.state_filter,
-                             args.mech_jitter, args.mech_bias))
+                             args.mech_jitter, args.mech_bias, args.beta_scale, args.beta_sigma))
         print(f"\r{i+1}/{len(cases)}", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
     table = summarize(rows)
