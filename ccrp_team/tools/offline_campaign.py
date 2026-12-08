@@ -426,7 +426,7 @@ def make_wind_sensor(mode, seed, actual):
 
 def run_case(case, seed, noise, control_period, predictor="measured", correction_tau=0.0,
              rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7, guidance_options=None, fall_gate=None,
-             wind_sensor=None, state_filter=0.0):
+             wind_sensor=None, state_filter=0.0, mech_jitter=0.0, mech_bias=0.0):
     command = case["scenario"]["carrier"]["motion"]          # 명령 = 캠페인이 계획한 기동
     t0 = case["scenario"]["carrier"].get("time", 0.0)
     guided = predictor.startswith("guided")
@@ -525,8 +525,14 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
         row.update(launched=False, reason=(context.get("result") or {}).get("status"),
                    last_reason=reasons[-1] if reasons else None)
         return row
-    truth = scenario.carrier.state_at(planned.time)
-    truth_release = State(planned.time, truth.position, truth.velocity + scenario.delta_v)
+    # 투하 기구 타이밍 오차: 실제 분리 시각 t_sep = t_r + δt,  δt ~ N(μ_t, σ_t²)
+    # (컨트롤러는 공칭 기계 지연을 보상하므로 δt 는 공칭값에서 벗어난 편차)
+    dt_mech = 0.0
+    if mech_jitter or mech_bias:
+        dt_mech = mech_bias + random.Random(seed + 424242).gauss(0.0, mech_jitter)
+    t_sep = planned.time + dt_mech
+    truth = scenario.carrier.state_at(t_sep)
+    truth_release = State(t_sep, truth.position, truth.velocity + scenario.delta_v)
     target = scenario.target
     out = {}
     for name, start in (("ideal", planned), ("truth", truth_release)):
@@ -551,7 +557,7 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
     if guided and row["guidance"]["last_update_t"] is not None:
         row["guidance"]["last_update_before_release_s"] = planned.time - row["guidance"]["last_update_t"]
     row.update(launched=True, release_time=planned.time, ideal=out["ideal"], truth=out["truth"],
-               ideal_est=out.get("ideal_est"),
+               ideal_est=out.get("ideal_est"), mech_dt=dt_mech,
                forecast_pos_err=(planned.position - truth.position).norm(),
                forecast_vel_err=(planned.velocity - truth.velocity - scenario.delta_v).norm(),
                t_fall=context["solution"]["t_fall"],
@@ -643,6 +649,10 @@ def main():
                     help="관측 위치·속도 칼만 필터 (가속도 공정잡음 σ_a [m/s²], 0=끔)")
     ap.add_argument("--plan-lead-in", nargs="*", metavar="PROFILE=SEC,SEC,...",
                     help="창 당김·폴백 모두 불가 시 접근 구간을 이 길이들로 차례로 줄여 재계획")
+    ap.add_argument("--mech-jitter", type=float, default=0.0, metavar="SIGMA_S",
+                    help="투하 기구 분리 시각 지터 σ_t [s]")
+    ap.add_argument("--mech-bias", type=float, default=0.0, metavar="MU_S",
+                    help="투하 기구 지연의 보상 안 된 고정 편향 μ_t [s]")
     ap.add_argument("--only-run", nargs="*", help="이 자세만 실행 (케이스 생성은 전체와 동일)")
     ap.add_argument("--guidance-from-start", action="store_true", help="횡방향 유도를 기동 전 접근 구간부터 켬")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
@@ -696,7 +706,8 @@ def main():
                               "t_freeze": args.guidance_freeze,
                               "correction_mode": args.correction_mode,
                               "from_start": args.guidance_from_start}, fall_gate,
-                             None if args.wind_sensor == "off" else args.wind_sensor, args.state_filter))
+                             None if args.wind_sensor == "off" else args.wind_sensor, args.state_filter,
+                             args.mech_jitter, args.mech_bias))
         print(f"\r{i+1}/{len(cases)}", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
     table = summarize(rows)
