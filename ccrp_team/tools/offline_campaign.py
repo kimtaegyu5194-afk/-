@@ -168,7 +168,7 @@ def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
 
 
 def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, iterations=10, pull_window=False,
-                   pull_margin=0.4, fallback=None):
+                   pull_margin=0.4, fallback=None, lead_options=None):
     """임무 계획: 공칭 t_f ≤ t_max 가 되도록 각 시행을 다시 생성.
     고도·투하 시점 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다.
 
@@ -177,11 +177,13 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
                        당겨서 낙하시간이 줄어드는 시행(상승 계열)에만 적용하고, 그래도 부족하면 고도를 낮춘다."""
     planned = []
     for i, case in enumerate(cases):
-        def regen(h, active=None):
+        def regen(h, active=None, lead=None):
             cfg = copy.deepcopy(campaign)
             cfg.setdefault("ranges", {})["height_agl"] = [h, h]
             if active is not None:
                 cfg["ranges"]["nominal_time"] = [active, active]
+            if lead is not None:
+                cfg["ranges"]["lead_in_s"] = [lead, lead]   # 같은 난수열: 접근 구간 길이만 바뀜
             return make_cases(base, cfg, i + 1, seed)[i]
 
         def lower_altitude(active):
@@ -213,6 +215,19 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
                 best = plan_pulled(case, regen, t_fb, h_min, iterations, m_fb)
                 if best is not None:
                     best["conditions"]["plan_fallback"] = [t_fb, m_fb, k]
+            # 그래도 불가: 임무 계획에서 접근 구간을 줄여 '상승이 쌓이기 전'에 기동·투하
+            #   h_r ≈ h0 + V_z·(t_lead + t_r)  →  t_lead 를 줄이면 투하 고도가 V_z·Δt_lead 만큼 낮아진다
+            for lead in (lead_options or {}).get(case["profile"], []):
+                if best is not None or lead >= c["lead_in_s"]:
+                    continue
+                short = regen(h0, None, lead)
+                tries = [(t_max, margin)] + list((fallback or {}).get(case["profile"], []))
+                for k, (t_fb, m_fb) in enumerate(tries):
+                    best = plan_pulled(short, lambda h, a=None, L=lead: regen(h, a, L), t_fb, h_min,
+                                       iterations, m_fb)
+                    if best is not None:
+                        best["conditions"]["plan_lead_in"] = [c["lead_in_s"], lead, t_fb, m_fb]
+                        break
         if best is None:
             best = lower_altitude(None)
         best["conditions"]["planned_from_height"] = h0
@@ -626,6 +641,8 @@ def main():
                     help="창 당김 계획 불가 시 차례로 시도할 완화 (낙하시간 목표:여유)")
     ap.add_argument("--state-filter", type=float, default=0.0, metavar="SIGMA_A",
                     help="관측 위치·속도 칼만 필터 (가속도 공정잡음 σ_a [m/s²], 0=끔)")
+    ap.add_argument("--plan-lead-in", nargs="*", metavar="PROFILE=SEC,SEC,...",
+                    help="창 당김·폴백 모두 불가 시 접근 구간을 이 길이들로 차례로 줄여 재계획")
     ap.add_argument("--only-run", nargs="*", help="이 자세만 실행 (케이스 생성은 전체와 동일)")
     ap.add_argument("--guidance-from-start", action="store_true", help="횡방향 유도를 기동 전 접근 구간부터 켬")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
@@ -661,7 +678,9 @@ def main():
                                pull_margin=({**{p: args.plan_pull_margin for p in PROFILES},
                                              **{k: float(v) for k, v in (x.split("=") for x in args.plan_pull_margins)}}
                                             if args.plan_pull_margins else args.plan_pull_margin),
-                               fallback=fallback)
+                               fallback=fallback,
+                               lead_options={k: [float(x) for x in v.split(",")]
+                                             for k, v in (x.split("=") for x in args.plan_lead_in or [])})
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau,
