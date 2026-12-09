@@ -168,7 +168,8 @@ def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
 
 
 def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, iterations=10, pull_window=False,
-                   pull_margin=0.4, fallback=None, lead_options=None, heading_rel=None):
+                   pull_margin=0.4, fallback=None, lead_options=None, heading_rel=None,
+                   plan_speed=None):
     """임무 계획: 공칭 t_f ≤ t_max 가 되도록 각 시행을 다시 생성.
     고도·투하 시점 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다.
 
@@ -178,9 +179,12 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
     planned = []
     wx, wy = (base.get("wind") or [0, 0, 0])[:2]
     psi_wind = math.degrees(math.atan2(wy, wx))      # 바람이 불어가는 방향 (뒷바람 진입 = 이 방향으로 비행)
+    v_plan = None
+    if plan_speed is not None:                        # 대지 속도 V_g 고정: 숫자 또는 "wind+X" (= |w̄| + X)
+        v_plan = (math.hypot(wx, wy) + float(plan_speed[5:] or 0)) if str(plan_speed).startswith("wind") \
+            else float(plan_speed)
     for i, case in enumerate(cases):
         c0 = case["conditions"]
-        motion = case["scenario"]["carrier"]["motion"]
 
         def regen(h, active=None, lead=None):
             cfg = copy.deepcopy(campaign)
@@ -189,23 +193,30 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
                 cfg["ranges"]["nominal_time"] = [active, active]
             if lead is not None:
                 cfg["ranges"]["lead_in_s"] = [lead, lead]   # 같은 난수열: 접근 구간 길이만 바뀜
-            if heading_rel is not None:
-                # 투하 시점 방위 ψ_r = ψ_wind + Δψ  →  ψ0 = ψ_r − ψ̇·t_active
-                req = c0["requested_active_time"] if active is None else active
-                t_act = min(req, 0.7 * motion["duration"])
-                psi0 = psi_wind + heading_rel - c0["yaw_rate_deg_s"] * t_act
-                psi0 = (psi0 + 180.0) % 360.0 - 180.0
-                cfg["ranges"]["heading_deg"] = [psi0, psi0]
+            if v_plan is not None:
+                cfg["ranges"]["speed"] = [v_plan, v_plan]     # 같은 난수열(uniform 1회 소비 그대로)
+            if heading_rel is not None or v_plan is not None:
                 # 직선 계열은 방위 고정 시 rng.choice 를 건너뛰어 난수열이 밀린다 → 나머지 조건을 원래 값으로 고정
                 if lead is None:
                     cfg["ranges"]["lead_in_s"] = [c0["lead_in_s"]] * 2
                 if active is None:
                     cfg["ranges"]["nominal_time"] = [c0["requested_active_time"]] * 2
+            if heading_rel is not None:
+                # 투하 시점 방위 ψ_r = ψ_wind + Δψ  →  ψ0 = ψ_r − ψ̇·t_active
+                req = c0["requested_active_time"] if active is None else active
+                V = v_plan if v_plan is not None else c0["speed"]
+                q = c0["pitch_rate_deg_s"]          # 기동 길이는 상승각 γ = asin(V_z/V) 에 따라 달라짐
+                dur = 8 if q == 0 else min(8, max(.1, (75 - math.degrees(math.asin(c0["climb_speed"] / V))) / q))
+                t_act = min(req, 0.7 * dur)
+                psi0 = psi_wind + heading_rel - c0["yaw_rate_deg_s"] * t_act
+                psi0 = (psi0 + 180.0) % 360.0 - 180.0
+                cfg["ranges"]["heading_deg"] = [psi0, psi0]
             return make_cases(base, cfg, i + 1, seed)[i]
 
-        if heading_rel is not None:
+        if heading_rel is not None or v_plan is not None:
             case = regen(c0["height_agl"])
             case["conditions"]["heading_rel_wind"] = heading_rel
+            case["conditions"]["plan_speed"] = v_plan
 
         def lower_altitude(active):
             lo, hi, best = h_min, h0, regen(h_min, active)
@@ -688,6 +699,8 @@ def main():
     ap.add_argument("--guidance-from-start", action="store_true", help="횡방향 유도를 기동 전 접근 구간부터 켬")
     ap.add_argument("--plan-heading", type=float, default=None,
                     help="투하 시점 진행 방위를 평균풍 방향 기준 Δψ[deg]로 계획 (0=뒷바람, 90=옆바람, 180=맞바람)")
+    ap.add_argument("--plan-speed", default=None,
+                    help="대지 속도 V_g 고정 [m/s] 또는 'wind+X' (= |평균풍| + X)")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
     ap.add_argument("--gust-sigma", type=float, default=0.0, help="돌풍 크기 [m/s]")
     ap.add_argument("--gust-period", type=float, default=2.0)
@@ -724,7 +737,7 @@ def main():
                                fallback=fallback,
                                lead_options={k: [float(x) for x in v.split(",")]
                                              for k, v in (x.split("=") for x in args.plan_lead_in or [])},
-                               heading_rel=args.plan_heading)
+                               heading_rel=args.plan_heading, plan_speed=args.plan_speed)
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau,
