@@ -213,6 +213,10 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
                 cfg["ranges"]["lead_in_s"] = [lead, lead]   # 같은 난수열: 접근 구간 길이만 바뀜
             if v_plan is not None:
                 cfg["ranges"]["speed"] = [v_plan, v_plan]     # 같은 난수열(uniform 1회 소비 그대로)
+            if campaign.get("randomize_wind"):
+                # 무작위 바람: 다시 생성해도 이 시행의 평균풍은 그대로 (방위 고정 시 난수열이 밀려도 바람 유지)
+                we, wn, wu = (case["scenario"].get("wind") or [0, 0, 0])[:3]
+                cfg["ranges"].update(wind_e=[we, we], wind_n=[wn, wn], wind_u=[wu, wu])
             if heading_rel is not None or v_plan is not None:
                 # 직선 계열은 방위 고정 시 rng.choice 를 건너뛰어 난수열이 밀린다 → 나머지 조건을 원래 값으로 고정
                 if lead is None:
@@ -720,6 +724,8 @@ def main():
     ap.add_argument("--plan-speed", default=None,
                     help="대지 속도 V_g 고정 [m/s], 'wind+X' (= |평균풍| + X), "
                          "'auto[:K:VMIN:VMAX]' (= clip(K·|평균풍|, VMIN, VMAX), 기본 1.9:3.5:9)")
+    ap.add_argument("--random-wind", type=float, default=None, metavar="A",
+                    help="시행마다 수평 평균풍을 E, N 각각 U(-A, A) 로 무작위 (수직 0)")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
     ap.add_argument("--gust-sigma", type=float, default=0.0, help="돌풍 크기 [m/s]")
     ap.add_argument("--gust-period", type=float, default=2.0)
@@ -736,6 +742,10 @@ def main():
     if args.wind_sensor != "off":
         base["wind_input_mode"] = "sensor"
     campaign = {"profiles": args.profiles, "prediction_kind": args.prediction_kind}
+    if args.random_wind is not None:
+        # 시행별 평균풍 w̄ = (U(−A, A), U(−A, A), 0)  (실제 바람 = w̄ + 돌풍, 계획기는 w̄ 를 안다고 가정)
+        a = args.random_wind
+        campaign.update(randomize_wind=True, ranges={"wind_e": [-a, a], "wind_n": [-a, a], "wind_u": [0.0, 0.0]})
     cases = make_cases(base, campaign, args.trials, args.seed)
     fall_gate, plan_max = args.fall_gate, args.plan_fall_max
     if args.profile_fall_gate:
