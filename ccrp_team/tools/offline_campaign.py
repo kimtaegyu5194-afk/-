@@ -181,15 +181,17 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
         """대지 속도 V_g 계획
           숫자               : V_g = 그 값
           "wind+X"           : V_g = |w̄| + X
-          "auto[:K:VMIN:VMAX]": V_g = clip(K·|w̄|, VMIN, VMAX)   기본 K=1.9, VMIN=3.5, VMAX=14
+          "auto[:K:VMIN:VMAX]": V_g = clip(K·|w̄|, VMIN, VMAX)   기본 K=1.9, VMIN=3.5, VMAX=9
               K·|w̄| ≈ β 민감도 0 속도 V* (수평 감속 ↔ 낙하시간 연장 상쇄, 검증 V* ≈ 1.93|w̄|)
-              VMIN: 바람이 약하면 V* → 0 이지만 상승률(≤3 m/s)보다 빨라야 하고, 느릴수록 β·지터에 유리"""
+              VMIN: 바람이 약하면 V* → 0 이지만 상승률(≤3 m/s)보다 빨라야 하고, 느릴수록 β·지터에 유리
+              VMAX: 강풍(|w̄|=6)에서 V*≈11.4 m/s 는 지터·기본 오차(∝V)가 커서 최악 RMS 0.151 m,
+                    9 m/s 상한이면 0.121 m (β 민감도 RMS 0.88 → 허용 |Δβ/β| ≈ 12% 로 충분)"""
         if plan_speed is None:
             return None
         spec, w_mag = str(plan_speed), math.hypot(wx, wy)
         if spec.startswith("auto"):
             parts = (spec.split(":")[1:] + [None] * 3)[:3]
-            k_v, v_min, v_max = float(parts[0] or 1.9), float(parts[1] or 3.5), float(parts[2] or 14.0)
+            k_v, v_min, v_max = float(parts[0] or 1.9), float(parts[1] or 3.5), float(parts[2] or 9.0)
             return min(max(k_v * w_mag, v_min), v_max)
         if spec.startswith("wind"):
             return w_mag + float(spec[5:] or 0)
@@ -717,7 +719,7 @@ def main():
                     help="투하 시점 진행 방위를 평균풍 방향 기준 Δψ[deg]로 계획 (0=뒷바람, 90=옆바람, 180=맞바람)")
     ap.add_argument("--plan-speed", default=None,
                     help="대지 속도 V_g 고정 [m/s], 'wind+X' (= |평균풍| + X), "
-                         "'auto[:K:VMIN:VMAX]' (= clip(K·|평균풍|, VMIN, VMAX), 기본 1.9:3.5:14)")
+                         "'auto[:K:VMIN:VMAX]' (= clip(K·|평균풍|, VMIN, VMAX), 기본 1.9:3.5:9)")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
     ap.add_argument("--gust-sigma", type=float, default=0.0, help="돌풍 크기 [m/s]")
     ap.add_argument("--gust-period", type=float, default=2.0)
