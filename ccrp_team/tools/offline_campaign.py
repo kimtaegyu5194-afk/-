@@ -823,6 +823,10 @@ def main():
     ap.add_argument("--wind-sensor", choices=("off", "team", "improved"), default="off",
                     help="센서 기반 바람 추정 (off: 참 평균바람 + --wind-sigma 편향)")
     ap.add_argument("--control-period", type=float, default=0.05)
+    ap.add_argument("--payload", type=float, nargs=2, metavar=("MASS_KG", "CDA_M2"), default=None,
+                    help="화물 질량·항력면적 (기본 0.5 kg, 0.042 m²; PQ3 자선: 0.63 kg, 약 0.035 m²)")
+    ap.add_argument("--height-range", type=float, nargs=2, metavar=("LO", "HI"), default=None,
+                    help="진입 시작 고도 범위 [m] (기본 10~60)")
     ap.add_argument("--base", help="기본 시나리오 JSON (없으면 내장 BASE)")
     ap.add_argument("--out")
     args = ap.parse_args()
@@ -832,11 +836,15 @@ def main():
         base["wind"] = [args.wind_mean[0], args.wind_mean[1], 0.0]
     if args.wind_sensor != "off":
         base["wind_input_mode"] = "sensor"
+    if args.payload:
+        base["payload"] = dict(base.get("payload", {}), mass=args.payload[0], cda=args.payload[1])
     campaign = {"profiles": args.profiles, "prediction_kind": args.prediction_kind}
     if args.random_wind is not None:
         # 시행별 평균풍 w̄ = (U(−A, A), U(−A, A), 0)  (실제 바람 = w̄ + 돌풍, 계획기는 w̄ 를 안다고 가정)
         a = args.random_wind
         campaign.update(randomize_wind=True, ranges={"wind_e": [-a, a], "wind_n": [-a, a], "wind_u": [0.0, 0.0]})
+    if args.height_range:
+        campaign.setdefault("ranges", {})["height_agl"] = list(args.height_range)
     cases = make_cases(base, campaign, args.trials, args.seed)
     fall_gate, plan_max = args.fall_gate, args.plan_fall_max
     if args.profile_fall_gate:
