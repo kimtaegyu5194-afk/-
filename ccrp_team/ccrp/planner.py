@@ -121,16 +121,35 @@ def mission_speed(wind_speed, gain=1.4, v_min=3.5, v_max=9.0):
     return min(v_max, max(v_min, gain * abs(wind_speed)))
 
 
+def wind_limit_for_gust(gust_sigma):
+    """Mean-wind go/no-go limit from the hover-measured gust level σ_g (A3 sweep).
+
+    σ_g ≤ 0.3 m/s: |w̄| ≤ 7 m/s; σ_g = 0.6 m/s: |w̄| ≤ 4 m/s (linear in between);
+    above 0.6 m/s no airdrop was validated, so the limit is zero (no-go).
+    """
+    finite("gust sigma", gust_sigma)
+    if gust_sigma <= 0.3:
+        return 7.0
+    if gust_sigma <= 0.6:
+        return 7.0 - 10.0 * (gust_sigma - 0.3)
+    return 0.0
+
+
 def plan_mission(integrator, dynamics, target, wind_estimate, terrain=None, release_height=18.0,
-                 min_height=10.0, wind_limit=7.0, gain=1.4, v_min=3.5, v_max=9.0,
+                 min_height=10.0, wind_limit=None, gust_sigma=0.3, gain=1.4, v_min=3.5, v_max=9.0,
                  calm_heading_rad=0.0, calm_wind=0.3, **options):
     """Tailwind approach with wind-scaled speed, minimum height and a wind go/no-go.
 
     wind_estimate: mean horizontal wind (east, north) measured in a hover just before
     the run. The pass is flown downwind (heading = wind direction), which minimises
     the air-relative speed V_a = |V_g − w| and so the drag-error sensitivity ∝ V_a².
+    gust_sigma: wind standard deviation seen in the same hover; sets the go/no-go
+    limit through wind_limit_for_gust unless wind_limit is given.
+    V_max stays 9 m/s: raising it to 12 m/s did not lower the error at |w| 7–9 m/s.
     """
     wx, wy = float(wind_estimate[0]), float(wind_estimate[1])
+    if wind_limit is None:
+        wind_limit = wind_limit_for_gust(gust_sigma)
     finite("wind estimate", wx, wy, release_height, min_height, wind_limit)
     w = math.hypot(wx, wy)
     heading = math.atan2(wy, wx) if w > calm_wind else calm_heading_rad
