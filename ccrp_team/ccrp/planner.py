@@ -85,3 +85,59 @@ def best_heading(integrator, dynamics, target, terrain=None, speed=8.0, release_
         if plan.status == "ready":
             plans.append(plan)
     return sorted(plans, key=lambda p: (p.release_position - target.center).horizontal().norm())
+
+
+@dataclass(frozen=True)
+class MissionPlan:
+    """Wind-adapted approach for the capstone airdrop (offline-validated rules).
+
+    status: "ready", "no_go_wind" (|w| above the validated limit),
+    "below_min_height" (release would start under h_min) or the approach status.
+    """
+    status: str
+    wind_speed: float
+    heading_rad: float
+    speed: float
+    release_height: float
+    approach: ApproachPlan | None
+
+    def summary(self):
+        return {"status": self.status, "wind_speed": self.wind_speed,
+                "heading_deg": math.degrees(self.heading_rad), "speed": self.speed,
+                "release_height": self.release_height,
+                "approach": None if self.approach is None else self.approach.summary()}
+
+
+def mission_speed(wind_speed, gain=1.4, v_min=3.5, v_max=9.0):
+    """Ground speed V_g = clip(K·|w̄|, V_min, V_max).
+
+    Drag-coefficient error sensitivity vanishes near V* ≈ 2|w̄| on a tailwind pass;
+    K = 1.9 before the β calibration drop and K = 1.4 after it.
+    """
+    finite("mission speed", wind_speed, gain, v_min, v_max)
+    positive("minimum speed", v_min)
+    if v_max < v_min:
+        raise ValueError("maximum speed must not be below minimum speed")
+    return min(v_max, max(v_min, gain * abs(wind_speed)))
+
+
+def plan_mission(integrator, dynamics, target, wind_estimate, terrain=None, release_height=18.0,
+                 min_height=10.0, wind_limit=7.0, gain=1.4, v_min=3.5, v_max=9.0,
+                 calm_heading_rad=0.0, calm_wind=0.3, **options):
+    """Tailwind approach with wind-scaled speed, minimum height and a wind go/no-go.
+
+    wind_estimate: mean horizontal wind (east, north) measured in a hover just before
+    the run. The pass is flown downwind (heading = wind direction), which minimises
+    the air-relative speed V_a = |V_g − w| and so the drag-error sensitivity ∝ V_a².
+    """
+    wx, wy = float(wind_estimate[0]), float(wind_estimate[1])
+    finite("wind estimate", wx, wy, release_height, min_height, wind_limit)
+    w = math.hypot(wx, wy)
+    heading = math.atan2(wy, wx) if w > calm_wind else calm_heading_rad
+    speed = mission_speed(w, gain, v_min, v_max)
+    if w > wind_limit:
+        return MissionPlan("no_go_wind", w, heading, speed, release_height, None)
+    if release_height < min_height:
+        return MissionPlan("below_min_height", w, heading, speed, release_height, None)
+    approach = plan_approach(integrator, dynamics, target, terrain, speed, heading, release_height, **options)
+    return MissionPlan(approach.status, w, heading, speed, release_height, approach)
