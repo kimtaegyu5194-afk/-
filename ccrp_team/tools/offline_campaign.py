@@ -328,6 +328,7 @@ from ccrp.scheduler import Executor, ExecutorConfig                  # noqa: E40
 from ccrp.types import State, Vec3                                   # noqa: E402
 from ccrp.wind import perturbed_model, arrival_policy                # noqa: E402
 from ccrp.wind_input import initial_wind_model                       # noqa: E402
+from ccrp.downwash import DownwashWind, ambient_of                   # noqa: E402
 
 BASE = {
     "carrier": {"position": [0, 0, 30], "velocity": [10, 0, 0]},
@@ -544,6 +545,15 @@ def make_wind_sensor(mode, seed, actual):
     return BiasCorrectedRig(cfg, sensor_seed, b_hat), InitWindEstimator(cfg)
 
 
+def _scale_wake(wind, k):
+    """PerturbedWind(base=DownwashWind) 안의 하강풍 세기만 k배."""
+    if isinstance(wind, DownwashWind):
+        return replace(wind, wake=replace(wind.wake, strength=wind.wake.strength * k))
+    if hasattr(wind, "base"):
+        return replace(wind, base=_scale_wake(wind.base, k))
+    return wind
+
+
 def run_case(case, seed, noise, control_period, predictor="measured", correction_tau=0.0,
              rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7, guidance_options=None, fall_gate=None,
              wind_sensor=None, state_filter=0.0, mech_jitter=0.0, mech_bias=0.0,
@@ -590,7 +600,13 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
     k_beta = beta_scale * (1.0 + random.Random(seed + 515151).gauss(0.0, beta_sigma)) if beta_sigma else beta_scale
     if k_beta != 1.0:
         actual = replace(actual, cda=actual.cda * k_beta)
+    k_wake = noise.get("downwash_truth_scale", 1.0)
+    if k_wake != 1.0:
+        actual = replace(actual, wind=_scale_wake(actual.wind, k_wake))
     estimated = initial_wind_model(scenario.raw, scenario.dynamics)
+    if noise.get("downwash_unmodeled"):
+        # 계획·예측은 하강풍을 모름 (실제 낙하에만 하강풍)
+        estimated = replace(estimated, wind=ambient_of(estimated.wind))
     rig = estimator = None
     if wind_sensor:
         _disable_logging_arrival_policy()
@@ -827,6 +843,12 @@ def main():
                     help="화물 질량·항력면적 (기본 0.5 kg, 0.042 m²; PQ3 자선: 0.63 kg, 약 0.035 m²)")
     ap.add_argument("--height-range", type=float, nargs=2, metavar=("LO", "HI"), default=None,
                     help="진입 시작 고도 범위 [m] (기본 10~60)")
+    ap.add_argument("--downwash", type=float, nargs=2, metavar=("CARRIER_MASS_KG", "DISK_AREA_M2"), default=None,
+                    help="운반기 로터 하강풍(ccrp.downwash.RotorWake)을 켬. 추력 = 질량·g, 디스크 면적 합")
+    ap.add_argument("--downwash-unmodeled", action="store_true",
+                    help="실제 낙하에만 하강풍을 넣고 계획·예측 모델은 하강풍을 모름")
+    ap.add_argument("--downwash-truth-scale", type=float, default=1.0,
+                    help="실제 하강풍 세기 배율 (모델 대비, 모델 오차)")
     ap.add_argument("--base", help="기본 시나리오 JSON (없으면 내장 BASE)")
     ap.add_argument("--out")
     args = ap.parse_args()
@@ -845,6 +867,8 @@ def main():
         campaign.update(randomize_wind=True, ranges={"wind_e": [-a, a], "wind_n": [-a, a], "wind_u": [0.0, 0.0]})
     if args.height_range:
         campaign.setdefault("ranges", {})["height_agl"] = list(args.height_range)
+    if args.downwash:
+        base["downwash"] = {"carrier_mass_kg": args.downwash[0], "disk_area_m2": args.downwash[1]}
     cases = make_cases(base, campaign, args.trials, args.seed)
     fall_gate, plan_max = args.fall_gate, args.plan_fall_max
     if args.profile_fall_gate:
@@ -883,7 +907,8 @@ def main():
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau,
              "gust_sigma": args.gust_sigma, "gust_period_s": args.gust_period,
-             "corr_pos": args.corr_pos, "corr_vel": args.corr_vel, "corr_vertical": not args.corr_horizontal_only}
+             "corr_pos": args.corr_pos, "corr_vel": args.corr_vel, "corr_vertical": not args.corr_horizontal_only,
+             "downwash_unmodeled": args.downwash_unmodeled, "downwash_truth_scale": args.downwash_truth_scale}
     rows = []
     for i, case in enumerate(cases):
         if args.only_run and case["profile"] not in args.only_run:
