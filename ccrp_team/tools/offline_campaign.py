@@ -294,6 +294,8 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
         if best is None:
             best = lower_altitude(None)
         best["conditions"]["planned_from_height"] = h0
+        if heading_rel is not None or v_plan is not None:   # 다시 계획한 시행에도 계획 조건 기록
+            best["conditions"].update(heading_rel_wind=heading_rel, plan_speed=v_plan, plan_wind=[wx, wy])
         planned.append(best)
     return planned
 
