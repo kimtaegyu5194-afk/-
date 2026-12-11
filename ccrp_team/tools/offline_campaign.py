@@ -169,7 +169,7 @@ def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
 
 def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, iterations=10, pull_window=False,
                    pull_margin=0.4, fallback=None, lead_options=None, heading_rel=None,
-                   plan_speed=None):
+                   plan_speed=None, plan_wind_err=None):
     """임무 계획: 공칭 t_f ≤ t_max 가 되도록 각 시행을 다시 생성.
     고도·투하 시점 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다.
 
@@ -201,6 +201,14 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
         c0 = case["conditions"]
         # 시행별 평균풍 (무작위 바람 설정이면 시행마다 다름)
         wx, wy = (case["scenario"].get("wind") or base.get("wind") or [0, 0, 0])[:2]
+        if plan_wind_err:
+            # 계획용 평균풍 추정 오차 (방위·속도 선택에만 사용; 실제 바람·기체 추정기는 그대로)
+            #   θ̂ = θ + N(0, σθ),  |ŵ| = max(0, |w̄| + N(0, σm))
+            s_th, s_m = plan_wind_err
+            r_w = random.Random(seed * 7919 + i)
+            th = math.atan2(wy, wx) + math.radians(r_w.gauss(0, s_th))
+            m = max(0.0, math.hypot(wx, wy) + r_w.gauss(0, s_m))
+            wx, wy = m * math.cos(th), m * math.sin(th)
         psi_wind = math.degrees(math.atan2(wy, wx))   # 바람이 불어가는 방향 (뒷바람 진입 = 이 방향으로 비행)
         v_plan = speed_for(wx, wy)
 
@@ -239,6 +247,7 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
             case = regen(c0["height_agl"])
             case["conditions"]["heading_rel_wind"] = heading_rel
             case["conditions"]["plan_speed"] = v_plan
+            case["conditions"]["plan_wind"] = [wx, wy]
 
         def lower_altitude(active):
             lo, hi, best = h_min, h0, regen(h_min, active)
@@ -724,6 +733,8 @@ def main():
     ap.add_argument("--plan-speed", default=None,
                     help="대지 속도 V_g 고정 [m/s], 'wind+X' (= |평균풍| + X), "
                          "'auto[:K:VMIN:VMAX]' (= clip(K·|평균풍|, VMIN, VMAX), 기본 1.9:3.5:9)")
+    ap.add_argument("--plan-wind-error", type=float, nargs=2, default=None, metavar=("SIG_DEG", "SIG_MS"),
+                    help="계획(방위·속도 선택)용 평균풍에 방향 N(0,σθ[deg])·세기 N(0,σm[m/s]) 오차")
     ap.add_argument("--random-wind", type=float, default=None, metavar="A",
                     help="시행마다 수평 평균풍을 E, N 각각 U(-A, A) 로 무작위 (수직 0)")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
@@ -766,7 +777,8 @@ def main():
                                fallback=fallback,
                                lead_options={k: [float(x) for x in v.split(",")]
                                              for k, v in (x.split("=") for x in args.plan_lead_in or [])},
-                               heading_rel=args.plan_heading, plan_speed=args.plan_speed)
+                               heading_rel=args.plan_heading, plan_speed=args.plan_speed,
+                               plan_wind_err=args.plan_wind_error)
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau,
