@@ -169,7 +169,7 @@ def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
 
 def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, iterations=10, pull_window=False,
                    pull_margin=0.4, fallback=None, lead_options=None, heading_rel=None,
-                   plan_speed=None, plan_wind_err=None):
+                   plan_speed=None, plan_wind_err=None, floor_policy="lower", relax_max=3.0):
     """임무 계획: 공칭 t_f ≤ t_max 가 되도록 각 시행을 다시 생성.
     고도·투하 시점 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다.
 
@@ -291,9 +291,31 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
                     if best is not None:
                         best["conditions"]["plan_lead_in"] = [c["lead_in_s"], lead, t_fb, m_fb]
                         break
+        if best is None and floor_policy != "lower" and pull_window \
+                and case["profile"] in ("climb", "pitch_up", "turn_climb"):
+            # 최저 고도 h_min 을 지키면 t_f ≤ t_max 계획 불가 (상승이 h_min 위에서 쌓임)
+            #   relax: 낙하시간 목표를 0.1 s 씩 늘려 h_min 이상에서 계획 → 실행 게이트도 t/0.9 로 함께 완화
+            #   skip : 이 시행(자세)으로는 투하하지 않음 (임무 계획에서 거절)
+            if floor_policy == "relax":
+                leads = [None] + [L for L in (lead_options or {}).get(case["profile"], []) if L < c["lead_in_s"]]
+                t = t_max
+                while best is None and t < relax_max - 1e-9:
+                    t = round(t + 0.1, 3)
+                    for L in leads:
+                        src = case if L is None else regen(h0, None, L)
+                        rg = regen if L is None else (lambda h, a=None, L=L: regen(h, a, L))
+                        best = plan_pulled(src, rg, t, h_min, iterations, margin)
+                        if best is not None:
+                            best["conditions"].update(plan_relaxed_tf=t, fall_gate_override=round(t / 0.9, 3),
+                                                      plan_relaxed_lead=L)
+                            break
+            if best is None:
+                best = regen(h_min)
+                best["conditions"]["plan_skip"] = "min_height"
         if best is None:
             best = lower_altitude(None)
         best["conditions"]["planned_from_height"] = h0
+        best["conditions"]["plan_min_height"] = h_min
         if heading_rel is not None or v_plan is not None:   # 다시 계획한 시행에도 계획 조건 기록
             best["conditions"].update(heading_rel_wind=heading_rel, plan_speed=v_plan, plan_wind=[wx, wy])
         planned.append(best)
@@ -493,6 +515,13 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
              rate_error_rel=0.0, onset_lag=0.0, guidance_gain=0.7, guidance_options=None, fall_gate=None,
              wind_sensor=None, state_filter=0.0, mech_jitter=0.0, mech_bias=0.0,
              beta_scale=1.0, beta_sigma=0.0):
+    if case["conditions"].get("plan_skip"):
+        # 임무 계획 단계에서 거절된 시행 (예: 최저 고도를 지키면 낙하시간 제한을 못 맞춤)
+        return {"profile": case["profile"], "conditions": case["conditions"], "launched": False,
+                "reason": "plan_" + case["conditions"]["plan_skip"],
+                "last_reason": "plan_" + case["conditions"]["plan_skip"]}
+    if case["conditions"].get("fall_gate_override"):
+        fall_gate = case["conditions"]["fall_gate_override"]     # 계획에서 완화한 낙하시간 게이트
     command = case["scenario"]["carrier"]["motion"]          # 명령 = 캠페인이 계획한 기동
     t0 = case["scenario"]["carrier"].get("time", 0.0)
     guided = predictor.startswith("guided")
@@ -735,6 +764,12 @@ def main():
     ap.add_argument("--plan-speed", default=None,
                     help="대지 속도 V_g 고정 [m/s], 'wind+X' (= |평균풍| + X), "
                          "'auto[:K:VMIN:VMAX]' (= clip(K·|평균풍|, VMIN, VMAX), 기본 1.9:3.5:9)")
+    ap.add_argument("--plan-only", action="store_true", help="임무 계획 결과만 출력하고 종료")
+    ap.add_argument("--plan-min-height", type=float, default=2.0,
+                    help="임무 계획 최저 고도 [m] (접근 시작 고도 하한; 상승 계열은 이 위에서 상승)")
+    ap.add_argument("--min-height-policy", choices=["lower", "relax", "skip"], default="lower",
+                    help="최저 고도에서 낙하시간 계획 불가 시: lower=기존(그대로 하한 고도), "
+                         "relax=낙하시간 목표·게이트 완화, skip=투하 거절")
     ap.add_argument("--plan-wind-error", type=float, nargs=2, default=None, metavar=("SIG_DEG", "SIG_MS"),
                     help="계획(방위·속도 선택)용 평균풍에 방향 N(0,σθ[deg])·세기 N(0,σm[m/s]) 오차")
     ap.add_argument("--random-wind", type=float, default=None, metavar="A",
@@ -780,7 +815,19 @@ def main():
                                lead_options={k: [float(x) for x in v.split(",")]
                                              for k, v in (x.split("=") for x in args.plan_lead_in or [])},
                                heading_rel=args.plan_heading, plan_speed=args.plan_speed,
-                               plan_wind_err=args.plan_wind_error)
+                               plan_wind_err=args.plan_wind_error,
+                               h_min=args.plan_min_height, floor_policy=args.min_height_policy)
+    if args.plan_only:
+        # 계획 결과만 출력 (시뮬레이션 없이): 시행별 계획 고도·완화·거절 여부
+        for c in cases:
+            k = c["conditions"]
+            print(json.dumps({"profile": c["profile"], "trial": k["trial"], "h0": round(k["height_agl"], 2),
+                              "from": k.get("planned_from_height"), "lead": round(k["lead_in_s"], 2),
+                              "Vz": round(k["climb_speed"], 2), "tf_nom": round(nominal_fall_time(c), 3),
+                              **{x: k.get(x) for x in ("plan_fallback", "plan_lead_in", "plan_relaxed_tf",
+                                                       "fall_gate_override", "plan_relaxed_lead", "plan_skip")}},
+                             ensure_ascii=False))
+        return
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau,
