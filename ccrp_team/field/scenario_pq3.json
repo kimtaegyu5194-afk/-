@@ -1,0 +1,42 @@
+{
+  "carrier": {
+    "position": [
+      0,
+      0,
+      18
+    ],
+    "velocity": [
+      8,
+      0,
+      0
+    ]
+  },
+  "payload": {
+    "mass": 0.63,
+    "cda": 0.035
+  },
+  "target": {
+    "center": [
+      0,
+      0,
+      0
+    ],
+    "length": 1.0,
+    "width": 1.0
+  },
+  "ground_height": 0.0,
+  "wind": [
+    0,
+    0,
+    0
+  ],
+  "controller": {
+    "mechanism_delay": 0.1,
+    "lead_time": 0.05
+  },
+  "downwash": {
+    "carrier_mass_kg": 3.63,
+    "disk_area_m2": 0.2,
+    "strength": 1.0
+  }
+}

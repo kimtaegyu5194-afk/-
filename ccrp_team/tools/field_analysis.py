@@ -141,6 +141,80 @@ def fit_cda(R, scenario_path, wind_key="wind_estimate", lower=0.01, upper=0.12, 
     return cda, residuals(cda, R), base["payload"]["cda"]
 
 
+def fall_time_residuals(k, cda, rows, base, wind_key="wind_estimate"):
+    """제자리 투하: 모델 낙하시간(하강풍 세기 k, CdA) − 실측 낙하시간 (분리 감지 → 착지)."""
+    from ccrp.scenario import from_dict
+    from ccrp.types import State, Vec3
+    out = []
+    for r in rows:
+        b = dict(base, payload=dict(base["payload"], cda=cda, mass=r.get("mass", base["payload"]["mass"])),
+                 downwash=dict(base["downwash"], strength=k))
+        w = r.get(wind_key) or [0.0, 0.0]
+        b["wind"] = [w[0], w[1], 0.0]
+        s = from_dict(b)
+        rel = r["release"]
+        f = s.solver.integrator.integrate(State(rel["time"], Vec3.of(rel["position"]), Vec3.of(rel["velocity"])),
+                                          s.dynamics, s.target.surface, s.terrain)
+        if not f.reached:
+            return None
+        out.append((f.end.time - rel["time"]) - (r["arrival"]["time"] - rel["time"]))
+    return out
+
+
+def fit_downwash_k(R, scenario_path, cda=None, lower=0.0, upper=2.0, iterations=30, base=None):
+    """모선 하강풍 세기 배율 k를 제자리 투하 낙하시간으로 맞춘다 (황금분할, 최소제곱).
+
+    맞바람 통과는 하강풍 영향이 거의 없어(t_f 민감도 0) β만 정하고, 제자리 투하는 k에 가장 민감하다
+    (PQ10·PQ3: dt_f/dk ≈ −0.39 s, dt_f/dβ ≈ −0.12 s). 그래서 β를 먼저 맞추고 그 CdA로 k를 맞춘다.
+    """
+    base = base or json.loads(Path(scenario_path).read_text(encoding="utf-8"))
+    cda = base["payload"]["cda"] if cda is None else cda
+
+    def loss(k, rows):
+        res = fall_time_residuals(k, cda, rows, base)
+        return float("inf") if res is None else st.mean(e * e for e in res)
+
+    g = (math.sqrt(5) - 1) / 2
+    lo, hi = lower, upper
+    x1, x2 = hi - g * (hi - lo), lo + g * (hi - lo)
+    f1, f2 = loss(x1, R), loss(x2, R)
+    for _ in range(iterations):
+        if f1 < f2:
+            hi, x2, f2 = x2, x1, f1
+            x1 = hi - g * (hi - lo)
+            f1 = loss(x1, R)
+        else:
+            lo, x1, f1 = x1, x2, f2
+            x2 = lo + g * (hi - lo)
+            f2 = loss(x2, R)
+    k = (lo + hi) / 2
+    return k, fall_time_residuals(k, cda, R, base)
+
+
+def jackknife(fit, rows):
+    loo = [fit(rows[:i] + rows[i + 1:]) for i in range(len(rows))]
+    n = len(loo)
+    return math.sqrt((n - 1) / n * sum((c - st.mean(loo)) ** 2 for c in loo))
+
+
+def report_downwash(rows, scenario_path, cda):
+    base = json.loads(Path(scenario_path).read_text(encoding="utf-8"))
+    if "downwash" not in base:
+        return
+    R = [r for r in rows if r.get("stage") == "hover" and "arrival" in r]
+    print(f"\n[3-b] 모선 하강풍 세기 k (제자리 투하 n={len(R)}, CdA {cda:.4f} 사용)")
+    if len(R) < 4:
+        print("    자료 부족 (계획: 제자리 10회)")
+        return
+    k, res = fit_downwash_k(R, scenario_path, cda, base=base)
+    se = jackknife(lambda sub: fit_downwash_k(sub, scenario_path, cda, iterations=22, base=base)[0], R)
+    rr = math.sqrt(st.mean(e * e for e in res))
+    ok = se <= 0.035
+    print(f"    k = {k:.3f} ± {se:.3f} (jackknife), 낙하시간 잔차 RMS {1000 * rr:.1f} ms "
+          f"→ {'합격' if ok else '추가 투하 필요'} (표준오차 ≤ 0.035, 허용 |Δk| ≤ 0.07)")
+    print(f"    계획 시나리오의 downwash.strength 를 {k:.3f} 로 바꿔서 임무에 쓰세요")
+
+
 def report_drag(rows, scenario_path):
     R = [r for r in rows if r.get("stage") in ("hover", "calibration") and "arrival" in r]
     print(f"\n[3] β(CdA) 보정 투하 (n={len(R)}: 제자리 {sum(r['stage'] == 'hover' for r in R)}, 맞바람 통과 "
@@ -151,9 +225,11 @@ def report_drag(rows, scenario_path):
     if len(R) < 4:
         print("    자료 부족 (계획: 제자리 10 + 맞바람 통과 8)")
         return
+    has_wake = "downwash" in json.loads(Path(scenario_path).read_text(encoding="utf-8"))
+    head_cda = None
     for name, sub in (("맞바람 통과만", [r for r in R if r["stage"] == "calibration"]), ("전체", R)):
-        if len(sub) < 4:
-            continue
+        if len(sub) < 4 or (has_wake and name == "전체"):
+            continue                       # 하강풍이 있으면 제자리 투하는 k 맞춤에만 씀 (β와 섞임)
         cda, res, prior = fit_cda(sub, scenario_path)
         # 한 번 빼고 맞추기(leave-one-out)로 불확도 추정
         loo = [fit_cda(sub[:i] + sub[i + 1:], scenario_path, iterations=25)[0] for i in range(len(sub))]
@@ -163,6 +239,11 @@ def report_drag(rows, scenario_path):
         ok = se / cda <= 0.01
         print(f"    {name:8s} n={len(sub):2d} CdA {cda:.4f} (초기값 대비 {100 * (cda / prior - 1):+.1f}%), "
               f"표준오차 {100 * se / cda:.2f}% (jackknife), 잔차 RMS {rr:.3f} m → {'합격' if ok else '추가 투하 필요'} (≤ 1%)")
+        if name == "맞바람 통과만":
+            head_cda = cda
+    if has_wake:
+        report_downwash(rows, scenario_path, head_cda if head_cda is not None
+                        else json.loads(Path(scenario_path).read_text(encoding="utf-8"))["payload"]["cda"])
 
 
 def report_accuracy(rows):
