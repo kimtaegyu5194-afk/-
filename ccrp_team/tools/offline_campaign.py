@@ -402,6 +402,39 @@ class StateFilter:
         return replace(obs, state=State(st.time, Vec3(*out_p), Vec3(*out_v)))
 
 
+class CorrelatedObsNoise:
+    """상관 관측 오차 (A5): 축별 1차 Gauss-Markov 과정을 관측 위치·속도에 더한다.
+
+      b(t+Δt) = b(t)·e^(−Δt/τ) + σ·√(1 − e^(−2Δt/τ))·N(0, 1),   b(0) ~ N(0, σ²)
+    τ가 낙하시간보다 길면 투하 순간에는 사실상 고정 편향이라 상태 필터로 줄지 않는다.
+    vertical=False 이면 수평 성분에만 넣는다 (기압·거리센서 고도 가정).
+    """
+
+    def __init__(self, rng, pos=(0.0, 1.0), vel=(0.0, 1.0), vertical=True):
+        self.rng, self.pos, self.vel, self.vertical = rng, pos, vel, vertical
+        self.t = None
+        self.bp = [rng.gauss(0, pos[0]) for _ in range(3)]
+        self.bv = [rng.gauss(0, vel[0]) for _ in range(3)]
+
+    def _step(self, b, sigma, tau, dt):
+        if sigma <= 0:
+            return b
+        a = math.exp(-dt / tau)
+        return [x * a + sigma * math.sqrt(1 - a * a) * self.rng.gauss(0, 1) for x in b]
+
+    def __call__(self, obs):
+        st = obs.state
+        if self.t is not None:
+            dt = max(0.0, st.time - self.t)
+            self.bp = self._step(self.bp, self.pos[0], self.pos[1], dt)
+            self.bv = self._step(self.bv, self.vel[0], self.vel[1], dt)
+        self.t = st.time
+        m = 1.0 if self.vertical else 0.0
+        dp = Vec3(self.bp[0], self.bp[1], self.bp[2] * m)
+        dv = Vec3(self.bv[0], self.bv[1], self.bv[2] * m)
+        return replace(obs, state=State(st.time, st.position + dp, st.velocity + dv))
+
+
 class NoisyAccelScenario:
     """관측 가속도 = 참값 + 바이어스 b_a + 백색 노이즈(σ_a, IMU 50 Hz 격자).
     filter_tau > 0 이면 1차 저역통과(EMA) 후 출력. 참값 궤적은 그대로."""
@@ -597,6 +630,11 @@ def run_case(case, seed, noise, control_period, predictor="measured", correction
                             release_window=scenario.raw.get("lab_release_window"))
     if guided:
         factory.dynamics_source = controller
+    if noise.get("corr_pos") or noise.get("corr_vel"):
+        corr = CorrelatedObsNoise(random.Random(seed + 31337), tuple(noise.get("corr_pos") or (0.0, 1.0)),
+                                  tuple(noise.get("corr_vel") or (0.0, 1.0)), noise.get("corr_vertical", True))
+        raw_update_c = controller.update
+        controller.update = lambda now, obs: raw_update_c(now, corr(obs))
     if state_filter:
         filt = StateFilter(noise.get("position_sigma", 0), noise.get("velocity_sigma", 0), state_filter)
         raw_update = controller.update
@@ -775,6 +813,11 @@ def main():
     ap.add_argument("--random-wind", type=float, default=None, metavar="A",
                     help="시행마다 수평 평균풍을 E, N 각각 U(-A, A) 로 무작위 (수직 0)")
     ap.add_argument("--wind-mean", type=float, nargs=2, default=None, help="평균 바람 E N [m/s]")
+    ap.add_argument("--corr-pos", type=float, nargs=2, metavar=("SIGMA_M", "TAU_S"), default=None,
+                    help="상관 위치 관측 오차 (Gauss-Markov σ, τ)")
+    ap.add_argument("--corr-vel", type=float, nargs=2, metavar=("SIGMA_MS", "TAU_S"), default=None,
+                    help="상관 속도 관측 오차 (Gauss-Markov σ, τ)")
+    ap.add_argument("--corr-horizontal-only", action="store_true", help="상관 오차를 수평 성분에만")
     ap.add_argument("--gust-sigma", type=float, default=0.0, help="돌풍 크기 [m/s]")
     ap.add_argument("--gust-period", type=float, default=2.0)
     ap.add_argument("--wind-sensor", choices=("off", "team", "improved"), default="off",
@@ -831,7 +874,8 @@ def main():
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,
              "wind_sigma": args.wind_sigma, "accel_sigma": args.accel_sigma,
              "accel_bias_sigma": args.accel_bias_sigma, "accel_filter_tau": args.accel_filter_tau,
-             "gust_sigma": args.gust_sigma, "gust_period_s": args.gust_period}
+             "gust_sigma": args.gust_sigma, "gust_period_s": args.gust_period,
+             "corr_pos": args.corr_pos, "corr_vel": args.corr_vel, "corr_vertical": not args.corr_horizontal_only}
     rows = []
     for i, case in enumerate(cases):
         if args.only_run and case["profile"] not in args.only_run:
