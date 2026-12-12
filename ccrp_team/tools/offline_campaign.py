@@ -169,7 +169,7 @@ def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
 
 def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, iterations=10, pull_window=False,
                    pull_margin=0.4, fallback=None, lead_options=None, heading_rel=None,
-                   plan_speed=None, plan_wind_err=None, floor_policy="lower", relax_max=3.0):
+                   plan_speed=None, plan_wind_err=None, floor_policy="lower", relax_max=3.0, only=None):
     """임무 계획: 공칭 t_f ≤ t_max 가 되도록 각 시행을 다시 생성.
     고도·투하 시점 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다.
 
@@ -205,6 +205,9 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
         return float(spec)
 
     for i, case in enumerate(cases):
+        if only is not None and i not in only:   # 대체 진입 계획: 지정한 시행만 다시 계획
+            planned.append(case)
+            continue
         c0 = case["conditions"]
         # 시행별 평균풍 (무작위 바람 설정이면 시행마다 다름)
         wx, wy = (case["scenario"].get("wind") or base.get("wind") or [0, 0, 0])[:2]
@@ -825,6 +828,9 @@ def main():
     ap.add_argument("--plan-speed", default=None,
                     help="대지 속도 V_g 고정 [m/s], 'wind+X' (= |평균풍| + X), "
                          "'auto[:K:VMIN:VMAX]' (= clip(K·|평균풍|, VMIN, VMAX), 기본 1.9:3.5:9)")
+    ap.add_argument("--plan-alt", nargs=2, metavar=("HEADING", "SPEED"), default=None,
+                    help="1순위 진입(--plan-heading/--plan-speed)이 최저 고도 때문에 계획 불가(plan_skip)인 시행만 "
+                         "이 진입으로 다시 계획. 예: --plan-heading 180 --plan-speed air:7 --plan-alt 0 auto:1.4")
     ap.add_argument("--plan-only", action="store_true", help="임무 계획 결과만 출력하고 종료")
     ap.add_argument("--plan-min-height", type=float, default=2.0,
                     help="임무 계획 최저 고도 [m] (접근 시작 고도 하한; 상승 계열은 이 위에서 상승)")
@@ -887,6 +893,7 @@ def main():
         prof, spec = x.split("=")
         t_fb, m_fb = spec.split(":")
         fallback.setdefault(prof, []).append((float(t_fb), float(m_fb)))
+    cases_raw = cases
     if args.plan_fall_max:
         cases = plan_fall_time(base, campaign, cases, args.trials, args.seed, plan_max,
                                pull_window=args.plan_pull_window,
@@ -899,6 +906,29 @@ def main():
                                heading_rel=args.plan_heading, plan_speed=args.plan_speed,
                                plan_wind_err=args.plan_wind_error,
                                h_min=args.plan_min_height, floor_policy=args.min_height_policy)
+    if args.plan_fall_max:
+        plan_kw = dict(pull_window=args.plan_pull_window,
+                       pull_margin=({**{p: args.plan_pull_margin for p in PROFILES},
+                                     **{k: float(v) for k, v in (x.split("=") for x in args.plan_pull_margins)}}
+                                    if args.plan_pull_margins else args.plan_pull_margin),
+                       fallback=fallback,
+                       lead_options={k: [float(x) for x in v.split(",")]
+                                     for k, v in (x.split("=") for x in args.plan_lead_in or [])},
+                       plan_wind_err=args.plan_wind_error,
+                       h_min=args.plan_min_height, floor_policy=args.min_height_policy)
+    if args.plan_fall_max and args.plan_alt:
+        # 맞바람 우선 → 계획 불가 시행만 대체 진입(뒷바람)으로: 같은 난수열이라 바람·고도 조건은 그대로
+        skipped = {i for i, c in enumerate(cases) if c["conditions"].get("plan_skip")}
+        if skipped:
+            alt = plan_fall_time(base, campaign, cases_raw, args.trials, args.seed, plan_max,
+                                 heading_rel=float(args.plan_alt[0]), plan_speed=args.plan_alt[1],
+                                 only=skipped, **plan_kw)
+            for i in skipped:
+                alt[i]["conditions"]["plan_alt"] = [float(args.plan_alt[0]), args.plan_alt[1]]
+                cases[i] = alt[i]
+            print(f"대체 진입 계획 {len(skipped)}건 (Δψ {args.plan_alt[0]}°, {args.plan_alt[1]}), "
+                  f"여전히 불가 {sum(1 for i in skipped if cases[i]['conditions'].get('plan_skip'))}건",
+                  file=sys.stderr)
     if args.plan_only:
         # 계획 결과만 출력 (시뮬레이션 없이): 시행별 계획 고도·완화·거절 여부
         for c in cases:
@@ -907,7 +937,7 @@ def main():
                               "from": k.get("planned_from_height"), "lead": round(k["lead_in_s"], 2),
                               "Vz": round(k["climb_speed"], 2), "tf_nom": round(nominal_fall_time(c), 3),
                               **{x: k.get(x) for x in ("plan_fallback", "plan_lead_in", "plan_relaxed_tf",
-                                                       "fall_gate_override", "plan_relaxed_lead", "plan_skip")}},
+                                                       "fall_gate_override", "plan_relaxed_lead", "plan_skip", "plan_alt")}},
                              ensure_ascii=False))
         return
     noise = {"position_sigma": args.position_sigma, "velocity_sigma": args.velocity_sigma,

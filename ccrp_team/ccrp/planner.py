@@ -100,11 +100,12 @@ class MissionPlan:
     speed: float
     release_height: float
     approach: ApproachPlan | None
+    mode: str = "tail"
 
     def summary(self):
         return {"status": self.status, "wind_speed": self.wind_speed,
                 "heading_deg": math.degrees(self.heading_rad), "speed": self.speed,
-                "release_height": self.release_height,
+                "release_height": self.release_height, "mode": self.mode,
                 "approach": None if self.approach is None else self.approach.summary()}
 
 
@@ -119,6 +120,20 @@ def mission_speed(wind_speed, gain=1.4, v_min=3.5, v_max=9.0):
     if v_max < v_min:
         raise ValueError("maximum speed must not be below minimum speed")
     return min(v_max, max(v_min, gain * abs(wind_speed)))
+
+
+def airspeed_floor_speed(wind_along, airspeed=7.0, v_min=3.5, v_max=9.0):
+    """Ground speed V_g = clip(V_a + w_∥, V_min, V_max) for an air-relative speed V_a.
+
+    w_∥ is the mean-wind component along the track (+ tailwind, − headwind).
+    With V_a ≳ 7 m/s the child drone leaves the carrier's rotor wake quickly, so the
+    landing point stops depending on the wake strength k (∂x/∂k → 0; 43번 검증).
+    """
+    finite("airspeed floor", wind_along, airspeed, v_min, v_max)
+    positive("minimum speed", v_min)
+    if v_max < v_min:
+        raise ValueError("maximum speed must not be below minimum speed")
+    return min(v_max, max(v_min, airspeed + wind_along))
 
 
 def wind_limit_for_gust(gust_sigma, calm_limit=7.0):
@@ -150,8 +165,36 @@ def plan_mission(integrator, dynamics, target, wind_estimate, terrain=None, rele
     limit through wind_limit_for_gust unless wind_limit is given.
     calm_wind_limit: 7 m/s for the 18 m box payload, 9 m/s for PQ3 at 10–12 m.
     V_max stays 9 m/s: raising it to 12 m/s did not lower the error at |w| 7–9 m/s.
+
+    options (optional keywords, the rest go to plan_approach):
+      approach_mode: "tail" (default, above), "head" (into-wind pass at
+        V_g = clip(airspeed − |w̄|, V_min, V_max)) or "head_first" (head, and the
+        tail rule when the head plan is not ready or accept(plan) is False;
+        MissionPlan.mode is then "tail_fallback"). Recommended for the PQ10 → PQ3
+        drop: the air-relative speed V_a ≥ 7 m/s carries PQ3 out of the rotor wake,
+        so wake-strength errors no longer move the landing point (43번).
+      airspeed: V_a for the head pass (7 m/s).
+      accept: callable(MissionPlan) → bool, e.g. a manoeuvre check that the climb
+        keeps the release above min_height.
     """
     wx, wy = float(wind_estimate[0]), float(wind_estimate[1])
+    approach_mode = options.pop("approach_mode", "tail")
+    if approach_mode not in ("tail", "head", "head_first"):
+        raise ValueError("approach mode must be 'tail', 'head' or 'head_first'")
+    airspeed = options.pop("airspeed", 7.0)
+    accept = options.pop("accept", None)
+    if approach_mode != "tail":
+        # 43번: 맞바람 진입 + 대기속도 하한 V_a → 하강풍 세기 k 오차가 착지점에 안 들어감
+        args = (integrator, dynamics, target, wind_estimate, terrain, release_height, min_height, wind_limit,
+                gust_sigma, gain, v_min, v_max, calm_heading_rad, calm_wind, calm_wind_limit)
+        head = _plan_head(*args, airspeed=airspeed, **options)
+        ok = head.status == "ready" and (accept is None or accept(head))
+        if ok or approach_mode == "head" or head.status == "no_go_wind":
+            return head
+        # head_first: 맞바람 계획이 안 되면(최저 고도 등) 기존 뒷바람 규칙으로 대체
+        tail = plan_mission(*args, approach_mode="tail", **options)
+        return MissionPlan(tail.status, tail.wind_speed, tail.heading_rad, tail.speed, tail.release_height,
+                           tail.approach, "tail_fallback")
     if wind_limit is None:
         wind_limit = wind_limit_for_gust(gust_sigma, calm_wind_limit)
     finite("wind estimate", wx, wy, release_height, min_height, wind_limit)
@@ -164,3 +207,22 @@ def plan_mission(integrator, dynamics, target, wind_estimate, terrain=None, rele
         return MissionPlan("below_min_height", w, heading, speed, release_height, None)
     approach = plan_approach(integrator, dynamics, target, terrain, speed, heading, release_height, **options)
     return MissionPlan(approach.status, w, heading, speed, release_height, approach)
+
+
+def _plan_head(integrator, dynamics, target, wind_estimate, terrain, release_height, min_height, wind_limit,
+               gust_sigma, gain, v_min, v_max, calm_heading_rad, calm_wind, calm_wind_limit, airspeed=7.0,
+               **options):
+    """Into-wind pass at V_g = clip(V_a − |w̄|, V_min, V_max) (see plan_mission)."""
+    wx, wy = float(wind_estimate[0]), float(wind_estimate[1])
+    if wind_limit is None:
+        wind_limit = wind_limit_for_gust(gust_sigma, calm_wind_limit)
+    finite("wind estimate", wx, wy, release_height, min_height, wind_limit)
+    w = math.hypot(wx, wy)
+    heading = math.atan2(-wy, -wx) if w > calm_wind else calm_heading_rad
+    speed = airspeed_floor_speed(-w if w > calm_wind else 0.0, airspeed, v_min, v_max)
+    if w > wind_limit:
+        return MissionPlan("no_go_wind", w, heading, speed, release_height, None, "head")
+    if release_height < min_height:
+        return MissionPlan("below_min_height", w, heading, speed, release_height, None, "head")
+    approach = plan_approach(integrator, dynamics, target, terrain, speed, heading, release_height, **options)
+    return MissionPlan(approach.status, w, heading, speed, release_height, approach, "head")
