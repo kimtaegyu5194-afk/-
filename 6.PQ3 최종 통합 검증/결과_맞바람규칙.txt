@@ -1,0 +1,35 @@
+== b2: N=288 투하 288 미투하 0 box 282 net 287 σ 0.161/0.090 up95 0.176/0.098 ē +0.027 V 5.6 tf 1.62
+  미투하: []
+  seed 808 k 1.030 n36 ē -0.037 sd 0.136
+  seed 909 k 1.028 n36 ē -0.112 sd 0.142
+  seed 1001 k 0.931 n36 ē +0.177 sd 0.148
+  seed 1101 k 0.995 n36 ē +0.051 sd 0.159
+  seed 1202 k 1.020 n36 ē -0.042 sd 0.105
+  seed 1303 k 1.015 n36 ē -0.021 sd 0.124
+  seed 1404 k 0.964 n36 ē +0.091 sd 0.125
+  seed 1505 k 0.974 n36 ē +0.112 sd 0.138
+  climb      n48 σ 0.171/0.105 box 46
+  diagonal   n48 σ 0.142/0.060 box 47
+  pitch_up   n48 σ 0.132/0.083 box 48
+  straight   n48 σ 0.136/0.067 box 48
+  turn       n48 σ 0.139/0.088 box 48
+  turn_climb n48 σ 0.227/0.123 box 45
+== va_h7: N=288 투하 274 미투하 14 box 272 net 273 σ 0.144/0.083 up95 0.157/0.091 ē +0.005 V 4.0 tf 1.83
+  미투하: [('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height'), ('turn_climb', 'plan_min_height')]
+  seed 808 k 1.030 n35 ē +0.022 sd 0.134
+  seed 909 k 1.028 n35 ē -0.005 sd 0.140
+  seed 1001 k 0.931 n34 ē +0.005 sd 0.146
+  seed 1101 k 0.995 n35 ē -0.007 sd 0.134
+  seed 1202 k 1.020 n34 ē -0.050 sd 0.131
+  seed 1303 k 1.015 n36 ē +0.010 sd 0.128
+  seed 1404 k 0.964 n34 ē +0.045 sd 0.179
+  seed 1505 k 0.974 n31 ē +0.021 sd 0.145
+  climb      n48 σ 0.173/0.099 box 46
+  diagonal   n48 σ 0.132/0.063 box 48
+  pitch_up   n48 σ 0.133/0.077 box 48
+  straight   n48 σ 0.131/0.062 box 48
+  turn       n48 σ 0.112/0.073 box 48
+  turn_climb n34 σ 0.172/0.116 box 34
+seeds 8  기존: n288 box 282 σ 0.161/0.090 up 0.176/0.098
+조합(맞바람→뒷바람 대체 14회): n288 box 285 net 287 σ 0.150/0.088 up 0.164/0.096 ē +0.010 최대r 0.57
+  조합 turn_climb σ 0.196
