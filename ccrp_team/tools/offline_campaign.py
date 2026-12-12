@@ -193,6 +193,13 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
             parts = (spec.split(":")[1:] + [None] * 3)[:3]
             k_v, v_min, v_max = float(parts[0] or 1.9), float(parts[1] or 3.5), float(parts[2] or 9.0)
             return min(max(k_v * w_mag, v_min), v_max)
+        if spec.startswith("air"):
+            # "air:VA[:VMIN:VMAX]": 대기속도 V_a ≥ VA 를 유지 (모선 하강풍 후류를 빨리 벗어나게)
+            #   진행방향 바람 성분 w_∥ = |w̄|·cos(heading_rel) (0° = 뒷바람) → V_g = clip(VA + w_∥, VMIN, VMAX)
+            parts = (spec.split(":")[1:] + [None] * 3)[:3]
+            va, v_min, v_max = float(parts[0] or 7.0), float(parts[1] or 3.5), float(parts[2] or 9.0)
+            w_par = w_mag * math.cos(math.radians(heading_rel or 0.0))
+            return min(max(va + w_par, v_min), v_max)
         if spec.startswith("wind"):
             return w_mag + float(spec[5:] or 0)
         return float(spec)
