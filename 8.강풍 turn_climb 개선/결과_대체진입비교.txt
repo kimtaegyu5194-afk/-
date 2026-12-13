@@ -1,0 +1,16 @@
+대체 대상 turn_climb 14회
+뒷바람 auto:1.4   대상 14 투하 14 불가 0 box 13 RMS along 0.253 across 0.156 최대r 0.48 V 6.6
+               → turn_climb 전체 n42 σ_along 0.206 σ_across 0.134
+측풍 90 air:7    대상 14 투하 14 불가 0 box 13 RMS along 0.226 across 0.167 최대r 0.62 V 7.0
+               → turn_climb 전체 n42 σ_along 0.199 σ_across 0.141
+135 air:7      대상 14 투하 6 불가 8 box 6 RMS along 0.115 across 0.093 최대r 0.27 V 4.0
+               → turn_climb 전체 n34 σ_along 0.173 σ_across 0.119
+맞바람 air:9      대상 14 투하 6 불가 8 box 6 RMS along 0.165 across 0.102 최대r 0.39 V 5.0
+               → turn_climb 전체 n34 σ_along 0.180 σ_across 0.119
+--- 이어붙인 다단계 (맞바람 → 135° → 2순위)
+135→뒷바람        대상 14 투하 14 불가 0 box 14 RMS along 0.217 across 0.147 최대r 0.40 V 5.7
+               → turn_climb 전체 n42 σ_along 0.194 σ_across 0.131
+135→측풍         대상 14 투하 14 불가 0 box 13 RMS along 0.214 across 0.176 최대r 0.62 V 5.7
+               → turn_climb 전체 n42 σ_along 0.195 σ_across 0.144
+전체 맞바람→뒷바람: N288 box 285 net 287 σ 0.150/0.088 up 0.164/0.096 turn_climb σ 0.196
+전체 맞바람→135→뒷바람: N288 box 286 net 287 σ 0.148/0.087 up 0.161/0.095 turn_climb σ 0.184
