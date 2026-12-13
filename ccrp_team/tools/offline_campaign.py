@@ -169,7 +169,7 @@ def plan_pulled(case, regen, t_max, h_min, iterations, margin=0.4):
 
 def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, iterations=10, pull_window=False,
                    pull_margin=0.4, fallback=None, lead_options=None, heading_rel=None,
-                   plan_speed=None, plan_wind_err=None, floor_policy="lower", relax_max=3.0, only=None):
+                   plan_speed=None, plan_wind_err=None, floor_policy="lower", relax_max=3.0, only=None, climb_max=None):
     """임무 계획: 공칭 t_f ≤ t_max 가 되도록 각 시행을 다시 생성.
     고도·투하 시점 외 조건(속도·자세·기동·바람)은 같은 난수열이라 그대로 유지된다.
 
@@ -231,6 +231,9 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
                 cfg["ranges"]["lead_in_s"] = [lead, lead]   # 같은 난수열: 접근 구간 길이만 바뀜
             if v_plan is not None:
                 cfg["ranges"]["speed"] = [v_plan, v_plan]     # 같은 난수열(uniform 1회 소비 그대로)
+            if climb_max is not None and c0["climb_speed"] > climb_max:
+                # 강풍 상승 기동: 모선 상승률 V_z 를 climb_max 로 제한 (같은 난수열, uniform 1회 소비 그대로)
+                cfg["ranges"]["climb_speed"] = [climb_max, climb_max]
             if campaign.get("randomize_wind"):
                 # 무작위 바람: 다시 생성해도 이 시행의 평균풍은 그대로 (방위 고정 시 난수열이 밀려도 바람 유지)
                 we, wn, wu = (case["scenario"].get("wind") or [0, 0, 0])[:3]
@@ -253,7 +256,7 @@ def plan_fall_time(base, campaign, cases, trials, seed, t_max_all, h_min=2.0, it
                 cfg["ranges"]["heading_deg"] = [psi0, psi0]
             return make_cases(base, cfg, i + 1, seed)[i]
 
-        if heading_rel is not None or v_plan is not None:
+        if heading_rel is not None or v_plan is not None or climb_max is not None:
             case = regen(c0["height_agl"])
             case["conditions"]["heading_rel_wind"] = heading_rel
             case["conditions"]["plan_speed"] = v_plan
@@ -920,13 +923,15 @@ def main():
     if args.plan_fall_max and args.plan_alt:
         # 맞바람 우선 → 계획 불가 시행만 대체 진입을 차례로: 같은 난수열이라 바람·고도 조건은 그대로
         for hd, sp in args.plan_alt:
+            sp, _, vz = sp.partition("@vz")        # 예: air:7@vz2.0 → 상승률 V_z ≤ 2.0 m/s 로 제한
             skipped = {i for i, c in enumerate(cases) if c["conditions"].get("plan_skip")}
             if not skipped:
                 break
             alt = plan_fall_time(base, campaign, cases_raw, args.trials, args.seed, plan_max,
-                                 heading_rel=float(hd), plan_speed=sp, only=skipped, **plan_kw)
+                                 heading_rel=float(hd), plan_speed=sp, only=skipped,
+                                 climb_max=float(vz) if vz else None, **plan_kw)
             for i in skipped:
-                alt[i]["conditions"]["plan_alt"] = [float(hd), sp]
+                alt[i]["conditions"]["plan_alt"] = [float(hd), sp] + ([float(vz)] if vz else [])
                 cases[i] = alt[i]
             print(f"대체 진입 계획 {len(skipped)}건 (Δψ {hd}°, {sp}), "
                   f"여전히 불가 {sum(1 for i in skipped if cases[i]['conditions'].get('plan_skip'))}건",
