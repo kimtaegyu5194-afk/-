@@ -828,9 +828,10 @@ def main():
     ap.add_argument("--plan-speed", default=None,
                     help="대지 속도 V_g 고정 [m/s], 'wind+X' (= |평균풍| + X), "
                          "'auto[:K:VMIN:VMAX]' (= clip(K·|평균풍|, VMIN, VMAX), 기본 1.9:3.5:9)")
-    ap.add_argument("--plan-alt", nargs=2, metavar=("HEADING", "SPEED"), default=None,
+    ap.add_argument("--plan-alt", nargs=2, metavar=("HEADING", "SPEED"), action="append", default=None,
                     help="1순위 진입(--plan-heading/--plan-speed)이 최저 고도 때문에 계획 불가(plan_skip)인 시행만 "
-                         "이 진입으로 다시 계획. 예: --plan-heading 180 --plan-speed air:7 --plan-alt 0 auto:1.4")
+                         "이 진입으로 다시 계획. 여러 번 주면 차례로 시도. 예: --plan-heading 180 --plan-speed air:7 "
+                         "--plan-alt 135 air:7 --plan-alt 0 auto:1.4")
     ap.add_argument("--plan-only", action="store_true", help="임무 계획 결과만 출력하고 종료")
     ap.add_argument("--plan-min-height", type=float, default=2.0,
                     help="임무 계획 최저 고도 [m] (접근 시작 고도 하한; 상승 계열은 이 위에서 상승)")
@@ -917,16 +918,17 @@ def main():
                        plan_wind_err=args.plan_wind_error,
                        h_min=args.plan_min_height, floor_policy=args.min_height_policy)
     if args.plan_fall_max and args.plan_alt:
-        # 맞바람 우선 → 계획 불가 시행만 대체 진입(뒷바람)으로: 같은 난수열이라 바람·고도 조건은 그대로
-        skipped = {i for i, c in enumerate(cases) if c["conditions"].get("plan_skip")}
-        if skipped:
+        # 맞바람 우선 → 계획 불가 시행만 대체 진입을 차례로: 같은 난수열이라 바람·고도 조건은 그대로
+        for hd, sp in args.plan_alt:
+            skipped = {i for i, c in enumerate(cases) if c["conditions"].get("plan_skip")}
+            if not skipped:
+                break
             alt = plan_fall_time(base, campaign, cases_raw, args.trials, args.seed, plan_max,
-                                 heading_rel=float(args.plan_alt[0]), plan_speed=args.plan_alt[1],
-                                 only=skipped, **plan_kw)
+                                 heading_rel=float(hd), plan_speed=sp, only=skipped, **plan_kw)
             for i in skipped:
-                alt[i]["conditions"]["plan_alt"] = [float(args.plan_alt[0]), args.plan_alt[1]]
+                alt[i]["conditions"]["plan_alt"] = [float(hd), sp]
                 cases[i] = alt[i]
-            print(f"대체 진입 계획 {len(skipped)}건 (Δψ {args.plan_alt[0]}°, {args.plan_alt[1]}), "
+            print(f"대체 진입 계획 {len(skipped)}건 (Δψ {hd}°, {sp}), "
                   f"여전히 불가 {sum(1 for i in skipped if cases[i]['conditions'].get('plan_skip'))}건",
                   file=sys.stderr)
     if args.plan_only:
