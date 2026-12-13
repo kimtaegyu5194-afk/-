@@ -65,7 +65,10 @@ def predicted_release(case, margin=0.0):
     t0 = sc.carrier.initial.time
 
     def flight(t):
-        st = sc.carrier.state_at(t)
+        try:
+            st = sc.carrier.state_at(t)
+        except ValueError:                                     # 기체 예측 범위(horizon) 밖: 이 시각엔 투하 불가
+            return None, None
         status, arr = reference_flight(State(t, st.position, st.velocity + sc.delta_v), sc.dynamics,
                                        sc.target.surface, sc.terrain, 0.01)
         return (sc.target.path_errors(arr.position)[0], arr.time - t) if status == "target" else (None, None)
